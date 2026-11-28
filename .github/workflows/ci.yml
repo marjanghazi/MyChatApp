@@ -1,0 +1,68 @@
+name: QuantX checks
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  python-postgres:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_USER: quantx_ci
+          POSTGRES_PASSWORD: ci-only-test-password
+          POSTGRES_DB: quantx_ci_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U quantx_ci -d quantx_ci_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+    env:
+      QUANTX_TEST_DATABASE_URL: postgresql://quantx_ci:ci-only-test-password@127.0.0.1:5432/quantx_ci_test
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.14'
+      - name: Install backend requirements
+        run: python -m pip install -r py_backend/requirements.txt
+      - name: Compile backend and tests
+        run: python -m compileall -q py_backend/app py_backend/tests
+      - name: Run unit and PostgreSQL integration tests
+        run: python -m unittest discover -s py_backend/tests -v
+
+  node-sdk-and-frontend:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+      - name: Install locked npm workspaces
+        run: npm ci
+      - name: Run SDK, crypto, and UI policy tests
+        run: |
+          npm run test:sdk
+          npm run test:crypto --workspace frontend
+          npm run test:ui-security --workspace frontend
+      - name: Build production frontend
+        run: npm run build --workspace frontend
+      - name: Pack SDK without publishing
+        run: |
+          npm run pack:sdk
+          sha256sum sdk/artifacts/quantx-pqc-sdk-0.2.0.tgz > sdk/artifacts/SHA256SUMS.txt
+      - name: Upload SDK release artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: quantx-pqc-sdk-0.2.0
+          path: |
+            sdk/artifacts/quantx-pqc-sdk-0.2.0.tgz
+            sdk/artifacts/SHA256SUMS.txt

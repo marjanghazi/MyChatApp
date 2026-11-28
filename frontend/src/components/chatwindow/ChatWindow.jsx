@@ -105,6 +105,8 @@ const ChatWindow = ({
 
   // FIX #2 — Always-current selectedCall ref so event handlers don't capture stale state.
   const selectedCallRef           = useRef(null);
+  const callSignalingReadyRef     = useRef(false);
+  const pendingCallSignalsRef     = useRef([]);
 
   // ── Derived values ────────────────────────────────────────────────────────
   const selectedConversationId = useMemo(() => {
@@ -401,6 +403,8 @@ const ChatWindow = ({
     // Reset ICE state
     hasRemoteDescRef.current        = false;
     pendingIceCandidatesRef.current = [];
+    callSignalingReadyRef.current = false;
+    pendingCallSignalsRef.current = [];
 
     if (peerConnectionRef.current) {
       peerConnectionRef.current.close();
@@ -459,6 +463,10 @@ const ChatWindow = ({
 
   const sendCallSignal = async (payload) => {
     if (!authUser?.uid || !selectedUser?.uid || !selectedConversationId) return;
+    if (!callSignalingReadyRef.current && (payload.type === "ice" || payload.type === "candidate")) {
+      pendingCallSignalsRef.current.push(payload);
+      return true;
+    }
     try {
       await addConversationSignal(selectedConversationId, {
         ...payload,
@@ -466,9 +474,18 @@ const ChatWindow = ({
         to: selectedUser.uid,
       });
       if (onSendCallSignal) onSendCallSignal(payload);
+      return true;
     } catch (e) {
       console.error("sendCallSignal error:", e);
+      setStatusText(e?.message || "Call signalling failed.");
+      return false;
     }
+  };
+
+  const flushPendingCallSignals = async () => {
+    callSignalingReadyRef.current = true;
+    const pending = pendingCallSignalsRef.current.splice(0);
+    for (const signal of pending) await sendCallSignal(signal);
   };
 
   const buildPeerConnection = (stream) => {
@@ -508,6 +525,8 @@ const ChatWindow = ({
     }
 
     try {
+      callSignalingReadyRef.current = false;
+      pendingCallSignalsRef.current = [];
       const stream = await navigator.mediaDevices.getUserMedia({
         audio: true,
         video: type === "video",
@@ -520,7 +539,8 @@ const ChatWindow = ({
       // NOTE: caller does NOT call applyRemoteDescription here — the remote desc
       // arrives later as an "answer" signal and is handled in the subscription.
 
-      await sendCallSignal({ type: "offer", sdp: offer });
+      if (!await sendCallSignal({ type: "offer", sdp: offer })) throw new Error("Unable to start this call.");
+      await flushPendingCallSignals();
       await setCallState({
         from:      authUser.uid,
         to:        selectedUser.uid,
@@ -546,6 +566,8 @@ const ChatWindow = ({
     if (!currentCall || !incomingOffer) return;
 
     try {
+      callSignalingReadyRef.current = false;
+      pendingCallSignalsRef.current = [];
       const stream = await navigator.mediaDevices.getUserMedia({
         audio: true,
         video: currentCall.type === "video",
@@ -559,7 +581,8 @@ const ChatWindow = ({
 
       const answer = await pc.createAnswer();
       await pc.setLocalDescription(answer);
-      await sendCallSignal({ type: "answer", sdp: answer });
+      if (!await sendCallSignal({ type: "answer", sdp: answer })) throw new Error("Unable to answer this call.");
+      await flushPendingCallSignals();
       await setCallState({ ...currentCall, status: "active" });
       setIncomingOffer(null);
     } catch (error) {
@@ -623,8 +646,11 @@ const ChatWindow = ({
     if (file.size > MAX_FILE_SIZE_BYTES) throw new Error("File too large. Max 15 MB.");
 
     setUploadProgress(20);
-    const folder = (path || "attachments").split("/")[0] || "attachments";
-    const { url } = await uploadMedia({ uid: authUser?.uid || "unknown", folder, file });
+    const [folder, objectId] = (path || "attachments").split("/");
+    const uid = ["group", "channel", "group-attachments", "channel-attachments"].includes(folder)
+      ? objectId
+      : authUser?.uid || "unknown";
+    const { url } = await uploadMedia({ uid, folder, file });
     setUploadProgress(100);
     setTimeout(() => setUploadProgress(0), 150);
     return url;
@@ -705,7 +731,7 @@ const ChatWindow = ({
         if (file) {
           setSendingAttachment(true);
           try {
-            const fileURL = await uploadToStorage(`group/${selectedGroup.id}`, file);
+            const fileURL = await uploadToStorage(`group-attachments/${selectedGroup.id}`, file);
             payload = {
               type: inferMessageTypeFromFile(file),
               text: text.trim() || file.name,
@@ -775,7 +801,7 @@ const ChatWindow = ({
         if (file) {
           setSendingAttachment(true);
           try {
-            const fileURL = await uploadToStorage(`channel/${selectedChannel.id}`, file);
+            const fileURL = await uploadToStorage(`channel-attachments/${selectedChannel.id}`, file);
             payload = {
               type: inferMessageTypeFromFile(file),
               text: text.trim() || file.name,
@@ -828,7 +854,7 @@ const ChatWindow = ({
       if (file) {
         setSendingAttachment(true);
         try {
-          const attachment = await uploadEncryptedMedia({ uid: authUser.uid, file });
+          const attachment = await uploadEncryptedMedia({ uid: authUser.uid, conversationId: selectedConversationId, file });
           payload = {
             type: inferMessageTypeFromFile(file),
             text: text.trim() || file.name,
@@ -1127,7 +1153,7 @@ const ChatWindow = ({
         themes={THEMES}
       />
 
-      <ChatToolbar chatSearch={chatSearch} setChatSearch={setChatSearch} />
+      <ChatToolbar chatSearch={chatSearch} setChatSearch={setChatSearch} threadType={activeThreadType} />
 
       <ChatCallPanels
         showCallLogs={showCallLogs}

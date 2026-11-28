@@ -142,6 +142,18 @@ CREATE TABLE IF NOT EXISTS signals (
   created_at TIMESTAMPTZ DEFAULT now()
 );
 
+-- One short-lived WebRTC signalling session per direct conversation. This
+-- authenticates the caller/callee pair and rejects stale ICE/SDP messages.
+CREATE TABLE IF NOT EXISTS call_sessions (
+  conversation_id TEXT PRIMARY KEY,
+  caller_id TEXT NOT NULL,
+  receiver_id TEXT NOT NULL,
+  state TEXT NOT NULL CHECK (state IN ('ringing', 'active', 'ended')),
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  expires_at TIMESTAMPTZ NOT NULL,
+  ended_at TIMESTAMPTZ
+);
+
 CREATE TABLE IF NOT EXISTS user_devices (
   device_id TEXT PRIMARY KEY,
   user_id TEXT NOT NULL,
@@ -216,5 +228,7 @@ CREATE TABLE IF NOT EXISTS crypto_message_receipts (
   received_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 INSERT INTO crypto_message_receipts(message_id)
-SELECT (body->>'message_id')::uuid FROM messages WHERE body->>'protocol_version' = '2.0'
+SELECT (body->>'message_id')::uuid FROM messages
+WHERE body->>'protocol_version' = '2.0'
+  AND body->>'message_id' ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
 ON CONFLICT DO NOTHING;

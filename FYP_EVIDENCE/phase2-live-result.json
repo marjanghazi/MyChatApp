@@ -1,0 +1,30 @@
+{
+  "source": "Captured summary from the completed phase2_live_test_runner.py execution; not a reconstructed raw console log.",
+  "testDateUtc": "2026-11-28T08:27:35Z",
+  "backend": {
+    "status": "passed",
+    "tests": 39,
+    "durationSeconds": 0.79
+  },
+  "browser": {
+    "status": "passed",
+    "workflow": "two isolated system Chromium profiles",
+    "accounts": 2,
+    "messages": 2,
+    "unicode": true,
+    "encryptedAttachmentBytes": 2056,
+    "encryptedAtRest": true,
+    "replayRejected": true,
+    "reloadAndLoginHistory": true,
+    "vaultLockedOnReload": true,
+    "wrongVaultPasswordRejected": true,
+    "noExternalPlaintextRequests": true,
+    "modifiedSignatureRejected": true,
+    "screenshots": [
+      "screenshots/two-user-browser-a.png",
+      "screenshots/two-user-browser-b.png"
+    ],
+    "newMessageE2eeLabelVerified": true,
+    "legacyHistoryNoticeVerified": true
+  }
+}

@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { toBase64 } from '../../crypto/primitives/encoding.js';
+import { toBase64 } from '@quantx/pqc-sdk';
 import { clearLocalWalkthrough, isLocalWalkthroughActive, startLocalWalkthrough, subscribeLocalWalkthrough } from '../../crypto/localWalkthrough.js';
 import { readOwnLocalIdentity } from '../../services/e2eeService.js';
 import './ProfileKeyInspector.css';

@@ -5,7 +5,7 @@
   "dependencies": {
     "@emoji-mart/data": "^1.2.1",
     "@emoji-mart/react": "^1.1.1",
-    "@noble/post-quantum": "0.6.1",
+    "@quantx/pqc-sdk": "0.2.0",
     "react": "^19.2.4",
     "react-dom": "^19.2.4",
     "react-scripts": "5.0.1",
@@ -13,7 +13,9 @@
   },
   "scripts": {
     "start": "react-scripts start",
-    "build": "react-scripts build"
+    "build": "react-scripts build",
+    "test:crypto": "node tests/crypto.integration.test.mjs",
+    "test:ui-security": "node tests/chat-encryption-status.test.mjs"
   },
   "eslintConfig": {
     "extends": [

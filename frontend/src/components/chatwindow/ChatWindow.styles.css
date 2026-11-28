@@ -227,6 +227,8 @@
   flex-shrink: 0;
 }
 
+.qx-encryption-badge--warning { color: var(--warning, #e0a23d); }
+
 /* ─── Call Banner ─── */
 .qx-call-banner {
   display: flex;

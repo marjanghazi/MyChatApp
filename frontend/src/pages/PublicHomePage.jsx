@@ -174,6 +174,7 @@ const PublicHomePage = ({ appTheme, onToggleTheme, onNavigate }) => {
               <span className="ph-btn-text">{appTheme === 'dark' ? 'Light' : 'Dark'}</span>
             </button>
             <button type="button" className="ph-ghost-btn"   onClick={() => handleNavigation('login',    'login')}>Sign In</button>
+            <a className="ph-ghost-btn" href="/developers">SDK</a>
             <a className="ph-ghost-btn ph-admin-link" href="/admin">Admin</a>
             <button type="button" className="ph-primary-btn" onClick={() => handleNavigation('register', 'register')}>Get Started</button>
             <button className="ph-mobile-menu-btn" onClick={() => setMobileMenuOpen(!mobileMenuOpen)}>
@@ -194,6 +195,7 @@ const PublicHomePage = ({ appTheme, onToggleTheme, onNavigate }) => {
               Get Started →
             </button>
             <a className="ph-mobile-nav-link" href="/admin">Admin</a>
+            <a className="ph-mobile-nav-link" href="/developers">SDK Developer Portal</a>
           </div>
         )}
       </header>

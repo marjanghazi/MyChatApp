@@ -2,7 +2,8 @@
   "name": "mychatapp",
   "private": true,
   "workspaces": [
-    "frontend"
+    "frontend",
+    "sdk/quantx-pqc"
   ],
   "scripts": {
     "start:backend": "bash scripts/start-python-backend.sh",
@@ -11,6 +12,9 @@
     "frontend": "npm run start:frontend",
     "start:pqc": "npm run start:frontend",
     "build:pqc": "npm --prefix frontend run build",
+    "test:sdk": "npm --workspace @quantx/pqc-sdk test",
+    "test:browser-sdk": "npm run build --workspace frontend && node frontend/tests/browser-sdk-demo.cdp.mjs",
+    "pack:sdk": "mkdir -p sdk/artifacts && npm_config_cache=/tmp/quantx-npm-cache npm pack --workspace @quantx/pqc-sdk --pack-destination sdk/artifacts",
     "tunnel": "bash scripts/start-ngrok.sh",
     "dev": "npm run dev:pqc",
     "dev:pqc": "bash -c 'npm run start:backend & backend_pid=$!; trap \"kill $backend_pid 2>/dev/null || true\" EXIT INT TERM; npm run start:pqc'"

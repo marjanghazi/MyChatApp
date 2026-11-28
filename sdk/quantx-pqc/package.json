@@ -1,0 +1,29 @@
+{
+  "name": "@quantx/pqc-sdk",
+  "version": "0.2.0",
+  "description": "Standards-based post-quantum message and attachment cryptography for QuantX prototypes",
+  "type": "module",
+  "main": "./src/index.js",
+  "types": "./src/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./src/index.d.ts",
+      "import": "./src/index.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "files": ["src", "README.md", "CHANGELOG.md", "examples", "portal", "tests", "benchmarks"],
+  "sideEffects": false,
+  "engines": {
+    "node": ">=20.19"
+  },
+  "dependencies": {
+    "@noble/hashes": "2.2.0",
+    "@noble/post-quantum": "0.6.1"
+  },
+  "scripts": {
+    "test": "node tests/node-roundtrip.mjs && node tests/vault.test.mjs && node tests/standards-vectors.test.mjs",
+    "benchmark": "node benchmarks/run.mjs",
+    "pack:check": "npm pack --dry-run"
+  }
+}

@@ -4,7 +4,7 @@ import os
 import re
 import secrets
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Query
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
 from jose import JWTError
 from pydantic import BaseModel, ConfigDict
 from psycopg2.errors import UniqueViolation
@@ -14,6 +14,7 @@ from app.errors import phone_variants
 from app.routes.users import _to_user_payload
 from app.schemas.e2ee import SUITES
 from app.security.jwt_service import JwtService
+from app.security.rate_limit import enforce_rate_limit
 
 router = APIRouter(prefix='/api/admin', tags=['admin'])
 
@@ -25,11 +26,21 @@ class AdminUserPatch(BaseModel):
     phoneNumber: str | None = None
 
 
+def _admin_user_summary(row: dict | None) -> dict | None:
+    payload = _to_user_payload(row)
+    if payload is None:
+        return None
+    # Keep the fields required by the account directory and editor. Social
+    # graph, lookup aliases, and profile media URLs have no admin use here.
+    return {key: value for key, value in payload.items() if key not in {'photoURL', 'logoURL'}}
+
+
 def _settings() -> tuple[str, str, JwtService]:
     email = os.getenv('ADMIN_EMAIL', '').strip().lower()
     password = os.getenv('ADMIN_PASSWORD', '')
     secret = os.getenv('JWT_SECRET', '')
-    if not email or not password or len(secret) < 32 or secret.startswith('replace-with'):
+    if (not email or not password or email.startswith('replace-with') or password.startswith('replace-with')
+            or len(secret) < 32 or secret.startswith('replace-with')):
         raise HTTPException(status_code=503, detail='Configure ADMIN_EMAIL, ADMIN_PASSWORD, and JWT_SECRET on the backend')
     ttl = int(os.getenv('JWT_TTL_MINUTES', '60'))
     return email, password, JwtService(secret=secret, ttl_minutes=ttl)
@@ -49,7 +60,10 @@ def authenticated_admin(authorization: str = Header(default='')) -> str:
 
 
 @router.post('/login')
-def login(body: dict):
+def login(body: dict, request: Request = None):
+    client_ip = request.client.host if request and request.client else 'unknown'
+    enforce_rate_limit(f'admin-login:{client_ip}', limit=10, window_seconds=300,
+                       detail='Too many admin sign-in attempts. Try again later.')
     email, password, jwt_service = _settings()
     supplied_email = str(body.get('email') or '').strip().lower()
     supplied_password = str(body.get('password') or '')
@@ -62,13 +76,12 @@ def login(body: dict):
 @router.get('/users')
 def list_users(_admin_email: str = Depends(authenticated_admin)):
     rows = q(
-        '''SELECT uid, email, display_name, phone_number, phone_lookup_keys,
-                  contacts, is_online, last_seen, active_at, created_at,
-                  updated_at, photo_url, logo_url
+        '''SELECT uid, email, display_name, phone_number,
+                  is_online, last_seen, active_at, created_at, updated_at
            FROM users ORDER BY created_at DESC, uid''',
         fetch='all',
     ) or []
-    return {'users': [_to_user_payload(row) for row in rows]}
+    return {'users': [_admin_user_summary(row) for row in rows]}
 
 
 @router.patch('/users/{uid}')
@@ -110,7 +123,7 @@ def update_user(uid: str, body: AdminUserPatch, _admin_email: str = Depends(auth
         raise HTTPException(status_code=409, detail=f'This {field} is already used by another account') from exc
     if not row:
         raise HTTPException(status_code=404, detail='User not found')
-    return {'user': _to_user_payload(row)}
+    return {'user': _admin_user_summary(row)}
 
 
 @router.get('/crypto/overview')

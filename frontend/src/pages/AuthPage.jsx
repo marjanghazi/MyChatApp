@@ -224,7 +224,7 @@ function AuthPage({
           {/* Security indicator */}
           <div className="auth-security-badge">
             <span className="auth-security-dot"></span>
-            Kyber-1024 · Dilithium-3 · AES-256-GCM · End-to-End Encrypted
+            ML-KEM-768 · ML-DSA-65 · AES-256-GCM · Direct-message E2EE
           </div>
         </div>
       </div>

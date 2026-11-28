@@ -576,8 +576,8 @@ def add_source_notes(doc: Document):
         ["How does the backend connect to PostgreSQL?", "py_backend/app/db.py and py_backend/app/config.py"],
         ["Which HTTP routes exist?", "py_backend/app/routes/*.py and /docs on a running server"],
         ["How are UI actions turned into requests?", "frontend/src/App.js, components/chatwindow/ChatWindow.jsx, frontend/src/services/*.js"],
-        ["How do direct-message keys and ciphertext work?", "frontend/src/crypto/protocol/messageEncryption.js and frontend/src/crypto/providers/postQuantum.js"],
-        ["Where are browser private keys kept?", "frontend/src/crypto/storage/identityStore.js"],
+        ["How do direct-message keys and ciphertext work?", "sdk/quantx-pqc/src/protocol/messageEncryption.js and sdk/quantx-pqc/src/providers/postQuantum.js"],
+        ["Where are browser private keys kept?", "sdk/quantx-pqc/src/storage/identityStore.js"],
         ["Where can I read the editable Markdown version?", "docs/PROJECT_DATA_FLOW.md"],
     ], widths=[2.65, 3.85])
     p = doc.add_paragraph()

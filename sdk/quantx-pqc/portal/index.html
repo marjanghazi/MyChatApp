@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="description" content="QuantX post-quantum cryptography SDK developer guide" />
+    <title>QuantX PQC SDK · Developer Guide</title>
+    <style>
+      :root { color-scheme: dark; --bg:#07111f; --panel:#101f32; --line:#20364f; --text:#edf5ff; --muted:#9cb1c8; --cyan:#54dfd0; --violet:#b3a2ff; }
+      * { box-sizing:border-box; }
+      body { margin:0; background:radial-gradient(ellipse at 80% -20%,#1a3651 0,transparent 42%),var(--bg); color:var(--text); font:16px/1.6 system-ui,sans-serif; }
+      main { width:min(1040px,92vw); margin:auto; padding:48px 0 80px; }
+      header { padding:44px; border:1px solid var(--line); border-radius:24px; background:linear-gradient(125deg,#112b3d,#11182f 70%); }
+      .eyebrow { color:var(--cyan); letter-spacing:.16em; text-transform:uppercase; font-size:.75rem; font-weight:700; }
+      h1 { font-size:clamp(2.3rem,6vw,4.3rem); line-height:1.05; margin:.5rem 0 1rem; }
+      h2 { margin-top:2.5rem; font-size:1.6rem; }
+      p,li { color:var(--muted); }
+      a { color:var(--cyan); }
+      .actions,.grid { display:grid; gap:14px; }
+      .actions { grid-template-columns:repeat(auto-fit,minmax(190px,1fr)); margin-top:25px; }
+      .actions a,.card { border:1px solid var(--line); border-radius:14px; background:#0c1929; padding:16px; text-decoration:none; }
+      .grid { grid-template-columns:repeat(auto-fit,minmax(210px,1fr)); }
+      .card strong { display:block; color:var(--violet); margin-bottom:6px; }
+      pre { overflow:auto; border:1px solid var(--line); border-radius:14px; padding:20px; background:#050b14; color:#d4e7ff; }
+      code { font: .9em ui-monospace,SFMono-Regular,Consolas,monospace; }
+      .note { border-left:3px solid #f2bd69; padding:8px 16px; background:#1d1b19; }
+      footer { border-top:1px solid var(--line); margin-top:48px; padding-top:20px; color:var(--muted); font-size:.9rem; }
+    </style>
+  </head>
+  <body>
+    <main>
+      <header>
+        <div class="eyebrow">QuantX · SDK 0.2.0</div>
+        <h1>Post-quantum cryptography for application builders</h1>
+        <p>Encrypt and verify direct messages in the client. QuantX's FastAPI service acts as an authenticated public-key registry and opaque envelope relay.</p>
+        <div class="actions">
+          <a href="../README.md">SDK reference and installation →</a>
+          <a href="../examples/node-roundtrip.mjs">Runnable Node example →</a>
+          <a href="https://github.com/marjanghazi/MyChatApp/blob/main/docs/ENDPOINT_AUTHORIZATION.md">Relay authorization matrix →</a>
+        </div>
+      </header>
+
+      <h2>Cryptographic suite</h2>
+      <section class="grid">
+        <div class="card"><strong>ML-KEM-768</strong><span>FIPS 203 key encapsulation</span></div>
+        <div class="card"><strong>ML-DSA-65</strong><span>FIPS 204 identity and message signatures</span></div>
+        <div class="card"><strong>HKDF-SHA256</strong><span>RFC 5869 wrapping-key derivation</span></div>
+        <div class="card"><strong>AES-256-GCM</strong><span>Authenticated message and attachment encryption</span></div>
+      </section>
+
+      <h2>Start a client</h2>
+      <p>Pass an authenticated transport callback for the QuantX v2 public identity endpoints. In browsers the default private identity store is IndexedDB.</p>
+      <pre><code>import { createQuantxPqcSdk } from '@quantx/pqc-sdk';
+
+const sdk = createQuantxPqcSdk({ apiRequest });
+await sdk.registerIdentity(userId);
+
+const envelope = await sdk.encryptMessage({
+  threadId,
+  senderUserId: userId,
+  recipientUserId: peerId,
+  plaintext: JSON.stringify({ type: 'text', text: 'Hello 👋' }),
+});
+
+await sendEnvelopeToRelay(envelope);</code></pre>
+
+      <h2>Verify before decrypting</h2>
+      <pre><code>const plaintext = await sdk.decryptMessage({
+  threadId,
+  envelope: receivedEnvelope,
+  userId,
+  senderUserId,
+  recipientUserId,
+});</code></pre>
+      <p>The SDK checks the signed public identity, trust pin, protocol version, participant context, canonical authenticated metadata, ML-DSA signature, recipient device, KEM wrap, and AES-GCM tag. An error includes a stable category in <code>error.code</code>. Treat decryption errors as failures; never render unverified plaintext.</p>
+
+      <h2>Security boundary</h2>
+      <p class="note">This is a research and development prototype, not an independently audited or FIPS-validated product. It does not provide Double Ratchet forward secrecy, post-compromise recovery, multi-device key synchronization, or post-quantum voice/video.</p>
+      <ul>
+        <li>IndexedDB persistence does not protect secrets from malicious same-origin JavaScript or a compromised browser/OS.</li>
+        <li>The recipient must retain the private identity that owns the key wrap to read old messages.</li>
+        <li>The server can see traffic metadata and encrypted envelopes, but should never receive plaintext attachment bytes or private keys.</li>
+        <li>Verify safety numbers out of band before trusting a changed identity.</li>
+      </ul>
+
+      <footer>QuantX SDK 0.2.0 · ML-KEM-768 + ML-DSA-65 · Standards-based primitives do not by themselves prove a complete protocol secure.</footer>
+    </main>
+  </body>
+</html>

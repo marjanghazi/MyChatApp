@@ -9,8 +9,28 @@ import { apiRequest } from "./apiClient";
 import { resolveEncryptedMedia } from "./mediaService";
 import { decryptEnvelopeWithParticipants, encryptMessageEnvelope } from "./e2eeService";
 import { beginPqcActivity } from "../crypto/pqcActivity.js";
+import { readAuthSession } from './sessionStore';
 
 const seenMessagesByThread = new Map();
+const cryptoFailureMessage = (code) => ({
+  unsupported_envelope: 'unsupported protocol',
+  malformed_envelope: 'invalid envelope',
+  identity_bundle_mismatch: 'missing or mismatched identity',
+  identity_bundle_malformed: 'invalid identity bundle',
+  identity_signature_invalid: 'invalid identity signature',
+  context_mismatch: 'conversation context mismatch',
+  authenticated_metadata_mismatch: 'authenticated metadata mismatch',
+  message_signature_invalid: 'invalid message signature',
+  contact_identity_changed: 'contact identity changed; verify the safety number',
+  local_identity_missing: 'local device keys unavailable',
+  local_identity_mismatch: 'local identity mismatch',
+  recipient_device_mismatch: 'message belongs to another device',
+  sender_device_mismatch: 'sender device mismatch',
+  kem_decapsulation_failed: 'key agreement failed',
+  key_derivation_failed: 'key derivation failed',
+  content_key_authentication_failed: 'message key authentication failed',
+  ciphertext_authentication_failed: 'message authentication failed',
+}[code] || 'cryptographic operation failed');
 
 // Sends a chat message; auto-encrypts plaintext payloads into E2EE envelope when needed.
 export const sendChatMessage = async (body) => {
@@ -110,7 +130,18 @@ export const fetchThreadMessages = async (threadType, threadId, uid) => {
   for (const m of out.messages || []) if (m.id) seen.add(m.id);
   seenMessagesByThread.set(seenKey, seen);
   const next = await Promise.all((out.messages || []).map(async (m) => {
-    if (m.deletedForEveryone || !m.ciphertext_b64) return m;
+    if (threadType !== 'direct' && m.fileURL) {
+      try { return await resolveEncryptedMedia(m); }
+      catch { return { ...m, fileURL: null, text: `${m.text || ''} [Attachment unavailable]` }; }
+    }
+    if (m.deletedForEveryone) return m;
+    if (!m.ciphertext_b64) {
+      if (threadType === 'direct' && m.fileURL) {
+        try { return await resolveEncryptedMedia(m); }
+        catch { return { ...m, fileURL: null, text: `${m.text || ''} [Attachment unavailable]` }; }
+      }
+      return m;
+    }
     if (m.suite_id !== 'pqc') return { ...m, cryptoVerified: false, type: 'e2ee', text: m.suite_id === 'classical'
       ? '[Classical message unavailable in PQC-only mode]' : '[Legacy message unavailable in PQC-only mode]' };
     const sender = m.senderId || m.sender_id;
@@ -122,9 +153,10 @@ export const fetchThreadMessages = async (threadType, threadId, uid) => {
       progress?.complete();
     } catch (error) {
       progress?.fail();
-      const reason = error?.message || 'Unknown cryptographic error';
-      console.error('Message decryption failed', { messageId: m.id, reason });
-      return { ...m, cryptoVerified: false, type: 'e2ee', text: `[Unable to verify or decrypt: ${reason}]` };
+      const category = error?.code || 'crypto_operation_failed';
+      console.error('Message decryption failed', { messageId: m.id, category });
+      return { ...m, cryptoVerified: false, cryptoError: category, type: 'e2ee',
+        text: `[Unable to verify or decrypt: ${cryptoFailureMessage(category)}]` };
     }
     if (plaintext !== null) {
       try {
@@ -136,8 +168,8 @@ export const fetchThreadMessages = async (threadType, threadId, uid) => {
         catch { return { ...m, ...safe, cryptoVerified: true, fileURL: null, text: `${safe.text || ''} [Unable to decrypt attachment]` }; }
       } catch { /* Invalid authenticated content is not renderable. */ }
     }
-    return { ...m, cryptoVerified: false, type: 'e2ee', text: m.protocol_version === '2.0'
-      ? '[Unable to verify or decrypt message on this device]'
+    return { ...m, cryptoVerified: false, cryptoError: 'crypto_operation_failed', type: 'e2ee', text: m.protocol_version === '2.0'
+      ? `[Unable to verify or decrypt: ${cryptoFailureMessage('crypto_operation_failed')}]`
       : '[Legacy message — insecure encryption protocol retired]' };
   }));
   return { ...out, messages: next };
@@ -174,7 +206,7 @@ export const addConversationCallLog = (conversationId, callData) =>
   });
 
 export const addConversationMessage = (conversationId, message) => {
-  const user = JSON.parse(localStorage.getItem('pqc_auth_user') || 'null');
+  const user = readAuthSession();
   const targetUid = message.senderId === user?.uid ? message.receiverId : message.senderId;
   return sendChatMessage({ threadType: 'direct', threadId: conversationId, actorUid: user?.uid, targetUid, payload: message });
 };

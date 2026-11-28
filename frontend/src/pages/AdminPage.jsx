@@ -163,10 +163,6 @@ function AdminPage() {
                           <div><dt>User ID</dt><dd>{textOrDash(user.uid)}</dd></div>
                           <div><dt>Updated</dt><dd>{dateTime(user.updatedAt)}</dd></div>
                           <div><dt>Last activity</dt><dd>{dateTime(user.activeAt)}</dd></div>
-                          <div><dt>Phone lookup keys</dt><dd>{(user.phoneLookupKeys || []).join(", ") || "—"}</dd></div>
-                          <div><dt>Contacts</dt><dd>{(user.contacts || []).join(", ") || "—"}</dd></div>
-                          <div><dt>Profile photo URL</dt><dd>{textOrDash(user.photoURL)}</dd></div>
-                          <div><dt>Logo URL</dt><dd>{textOrDash(user.logoURL)}</dd></div>
                         </dl>
                       </details>
                     </td>

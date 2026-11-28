@@ -28,8 +28,10 @@ class AdminRoutesTest(unittest.TestCase):
         self.addCleanup(self.env.stop)
 
     def test_admin_login_and_user_list(self):
-        with patch.object(admin, 'q') as write_event:
+        with patch.object(admin, 'q') as write_event, patch.object(admin, 'enforce_rate_limit') as limiter:
             session = admin.login({'email': 'ADMIN@gmail.com', 'password': 'admin123'})
+        self.assertEqual(limiter.call_args.args[0], 'admin-login:unknown')
+        self.assertEqual(limiter.call_args.kwargs['limit'], 10)
         self.assertIn('admin_login', write_event.call_args.args[0])
         self.assertEqual(admin.authenticated_admin(f"Bearer {session['token']}"), 'admin@gmail.com')
         row = {
@@ -41,6 +43,11 @@ class AdminRoutesTest(unittest.TestCase):
         self.assertEqual(result['users'][0]['email'], 'user@example.com')
         self.assertNotIn('password_hash', result['users'][0])
         self.assertNotIn('passwordHash', result['users'][0])
+        self.assertNotIn('photoURL', result['users'][0])
+        self.assertNotIn('logoURL', result['users'][0])
+        self.assertNotIn('contacts', result['users'][0])
+        self.assertNotIn('phone_lookup_keys', query.call_args.args[0])
+        self.assertNotIn('contacts', query.call_args.args[0])
         self.assertIn('FROM users', query.call_args.args[0])
 
     def test_regular_user_token_cannot_list_users(self):
@@ -56,6 +63,15 @@ class AdminRoutesTest(unittest.TestCase):
         with self.assertRaises(HTTPException) as wrong:
             admin.login({'email': 'admin@gmail.com', 'password': 'wrong'})
         self.assertEqual(wrong.exception.status_code, 401)
+
+    def test_template_admin_credentials_cannot_authenticate(self):
+        with patch.dict(os.environ, {
+            'ADMIN_EMAIL': 'replace-with-your-admin-email',
+            'ADMIN_PASSWORD': 'replace-with-a-long-random-admin-password',
+        }):
+            with self.assertRaises(HTTPException) as error:
+                admin.login({'email': 'replace-with-your-admin-email', 'password': 'replace-with-a-long-random-admin-password'})
+        self.assertEqual(error.exception.status_code, 503)
 
     def test_user_list_route_requires_admin_dependency(self):
         protected = ('/api/admin/users', '/api/admin/users/{uid}', '/api/admin/crypto/overview', '/api/admin/crypto/identities',
@@ -80,6 +96,8 @@ class AdminRoutesTest(unittest.TestCase):
         with patch.object(admin, 'q', return_value=row) as query:
             result = admin.update_user('user-1', patch_body, 'admin@gmail.com')
         self.assertEqual(result['user']['phoneNumber'], '923288179010')
+        self.assertNotIn('photoURL', result['user'])
+        self.assertNotIn('logoURL', result['user'])
         self.assertEqual(query.call_args.args[1], ('New Name', 'new@example.com', '923288179010',
                                                   ['923288179010', '03288179010', '3288179010'], 'user-1'))
         self.assertNotIn('password', query.call_args.args[0])

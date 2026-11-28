@@ -1,3 +1,5 @@
+import { readAuthSession } from './sessionStore';
+
 const DEFAULT_TIMEOUT_MS = 15_000;
 
 const sanitizeBaseUrl = (value) => {
@@ -71,7 +73,7 @@ const responseMessage = (body, response, path, method) => {
 
 export const apiRequest = async (path, options = {}) => {
   const { timeoutMs = DEFAULT_TIMEOUT_MS, ...fetchOptions } = options;
-  const token = JSON.parse(localStorage.getItem('pqc_auth_user') || 'null')?.idToken;
+  const token = readAuthSession()?.idToken;
   const requestOptions = {
     ...fetchOptions,
     headers: {

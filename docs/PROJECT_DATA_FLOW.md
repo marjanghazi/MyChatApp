@@ -1,6 +1,6 @@
 # QUANTX project guide: frontend, backend, and PostgreSQL
 
-This guide describes the code in this repository as of **1 November 2026**. It follows the data from a browser action to a FastAPI route and then to PostgreSQL or local file storage. It is based on the source code, not a dump of your live database. The complete table definitions are in [`schema.sql`](../py_backend/app/schema.sql); the backend runs that schema at startup through [`init_db`](../py_backend/app/db.py).
+This guide describes the current checked source in this worktree. It follows the data from a browser action to a FastAPI route and then to PostgreSQL or local file storage. It is based on the source code, not a dump of a live database. The complete table definitions are in [`schema.sql`](../py_backend/app/schema.sql); the backend runs that schema at startup through [`init_db`](../py_backend/app/db.py).
 
 ## The short version
 
@@ -18,7 +18,7 @@ flowchart LR
     Route --> Files[(local_media files)]
 ```
 
-- [`frontend/src/index.js`](../frontend/src/index.js) opens the ordinary app at `/` or the admin page at `/admin`.
+- [`frontend/src/index.js`](../frontend/src/index.js) opens the ordinary app at `/`, the admin page at `/admin`, or the SDK portal at `/developers`.
 - [`App.js`](../frontend/src/App.js) owns account, profile, contact, conversation, group, and channel screen state. [`ChatWindow.jsx`](../frontend/src/components/chatwindow/ChatWindow.jsx) owns the open chat, message actions, and call UI.
 - Frontend [`services/`](../frontend/src/services) turn actions into API requests. [`apiRequest`](../frontend/src/services/apiClient.js) adds the bearer token, sends JSON with `fetch`, and handles errors and timeouts.
 - [`main.py`](../py_backend/app/main.py) mounts FastAPI routers. A route validates a request, then [`q`](../py_backend/app/db.py) executes parameterized SQL using a PostgreSQL connection pool.
@@ -42,9 +42,9 @@ A sufficiently capable future quantum computer could undermine RSA and elliptic-
 | Place | What it holds | Lifetime / owner |
 | --- | --- | --- |
 | React component state | Open chat, composer text, displayed messages, call UI state | Current page session |
-| `localStorage` | `pqc_auth_user` (including the user access token), theme choice | This browser origin; survives reload |
-| `sessionStorage` | `quantx_admin_session` (admin token and email) | This browser tab/session |
-| IndexedDB `quantx-crypto-v2` → `secrets` | User's ML-KEM and ML-DSA private identity, public identity, and contact trust pins | This browser origin; not in PostgreSQL |
+| `localStorage` | Theme choice; legacy `pqc_auth_user` is migrated and removed at app startup | This browser origin; survives reload |
+| `sessionStorage` | User bearer session and `quantx_admin_session` (admin token/email) | This browser tab/session; readable by same-origin scripts while open |
+| IndexedDB `quantx-crypto-v2` → `secrets` | User's vault-encrypted ML-KEM and ML-DSA private identity, public identity, and contact trust pins | This browser origin; encrypted at rest by the unlocked identity vault |
 | PostgreSQL | Accounts, public identity bundles, conversations, message envelopes, groups, channels, calls, and admin demo metadata | Backend database |
 | `LOCAL_MEDIA_ROOT` / `local_media` | Uploaded file bytes. Direct-chat attachment bytes are encrypted before upload; community/profile files are not covered by that direct-message protocol | Backend filesystem |
 | Browser tab memory | Optional ten-minute message key walkthrough | Cleared on stop, expiry, reload, or sign-out |
@@ -57,9 +57,9 @@ Start PostgreSQL and the Python backend, then run `scripts/start-ngrok.sh` from 
 
 Each URL has its own browser IndexedDB. A user's private PQC identity generated at `localhost` does not automatically follow them to the ngrok origin. Changing the tunnel URL can therefore mean new local keys and may make old direct messages unreadable on the new origin. The same account's registered public bundle can also be replaced when it signs in from another browser. For a two-person demonstration, keep each account in its own browser and use one stable HTTPS tunnel URL.
 
-## The 16 PostgreSQL tables
+## The 20 PostgreSQL tables
 
-The schema creates **12 active tables** and **4 retained tables from an older E2EE design**. These are *logical* relationships: many IDs are text fields and do not have SQL foreign keys.
+The bootstrap schema contains **14 current application tables** and **4 retained tables from an older E2EE design**. Migrations 3 and 4 add private-media bindings and shared rate-limit buckets. These are *logical* relationships: many IDs are text fields and do not have SQL foreign keys.
 
 | Table | What it stores | Main writers / readers |
 | --- | --- | --- |
@@ -73,6 +73,8 @@ The schema creates **12 active tables** and **4 retained tables from an older E2
 | `signals` | Temporary WebRTC signaling payloads: offer, answer, ICE candidate, or hangup, plus sender/receiver | Signal routes; call UI polls and deletes consumed rows |
 | `crypto_public_identities` | Signed **public** PQC bundle (`bundle` JSONB), suite, user, device, update time | Browser identity registration writes; message send and admin read |
 | `crypto_message_receipts` | Client-generated message UUIDs already accepted, including after edits/deletes, to reject reuse | Direct send/edit writes |
+| `private_media_bindings` | Explicit association between a preserved legacy file and an authored message/thread | Authenticated sender recovery; checked against current membership during download |
+| `rate_limit_buckets` | Fixed-window hit counts with SHA-256 bucket identifiers; no raw account/IP key is stored | Auth, admin login, message, call-signal, and media route throttles |
 | `crypto_demo_sessions` | Which user is being watched by admin and when the ten-minute capture ends | Admin live-demo routes |
 | `crypto_demo_events` | Browser-reported step names/status for login, send, receive, or attachment; no key bytes or plaintext | `/api/crypto/activity` writes; admin live-demo reads |
 | `user_devices` | **Retained legacy** device public-key fields | Created/migrated by schema; no current route uses it |
@@ -106,16 +108,16 @@ sequenceDiagram
     Auth->>IDB: Load or generate ML-KEM / ML-DSA identity
     Auth->>API: POST /api/keys/v2/devices/register (public bundle)
     API->>DB: UPSERT crypto_public_identities
-    Auth->>User: Save session in localStorage; open app
+    Auth->>User: Save session in sessionStorage; open app
 ```
 
-1. [`App.submitAuth`](../frontend/src/App.js) calls `checkPhoneAvailability` before registration, then custom functions named [`createUserWithEmailAndPassword` / `signInWithEmailAndPassword`](../frontend/src/services/authService.js). **These names are project code, not Firebase functions.**
+1. [`App.submitAuth`](../frontend/src/App.js) calls custom functions named [`createUserWithEmailAndPassword` / `signInWithEmailAndPassword`](../frontend/src/services/authService.js). Registration sends the phone directly to the backend; there is no public phone-availability endpoint. **These names are project code, not Firebase functions.**
 2. [`/api/auth/register`](../py_backend/app/routes/auth.py) normalizes the email and phone, hashes the password with Argon2id, inserts `users`, and records an `auth_events` row. PostgreSQL's unique indexes are the final email/phone duplicate guard. [`/api/auth/login`](../py_backend/app/routes/auth.py) looks up the user and verifies the Argon2id hash.
 3. [`JwtService`](../py_backend/app/security/jwt_service.py) issues an HS256 bearer JWT. [`authenticated_user`](../py_backend/app/security/request_auth.py) checks it on protected routes. Password login itself does **not** use Kyber or Dilithium.
-4. [`ensureEncryptionIdentity`](../frontend/src/services/authService.js) loads or generates a browser-held ML-KEM-768 encryption pair and ML-DSA-65 signing pair. [`createIdentityStore`](../frontend/src/crypto/storage/identityStore.js) saves them in IndexedDB. The browser registers only a signed **public** bundle in `crypto_public_identities`.
-5. `authService` saves the returned user object and token in `localStorage`, then notifies the UI through its custom `onAuthStateChanged` listener. [`App.js`](../frontend/src/App.js) starts profile and presence polling. Logout marks presence offline, clears the local session and temporary decrypted attachment cache; it does not delete the user's database row or private IndexedDB identity.
+4. [`ensureEncryptionIdentity`](../frontend/src/services/authService.js) asks the SDK to load or generate a browser-held ML-KEM-768 encryption pair and ML-DSA-65 signing pair. [`createIdentityStore`](../sdk/quantx-pqc/src/storage/identityStore.js) saves them in IndexedDB. The browser registers only a signed **public** bundle in `crypto_public_identities`.
+5. `authService` saves the returned user object and token in tab-scoped `sessionStorage`, then notifies the UI through its custom `onAuthStateChanged` listener. A legacy `localStorage` auth record is migrated and removed at initialization. [`App.js`](../frontend/src/App.js) starts profile and presence polling. Logout marks presence offline, clears the local session and temporary decrypted attachment cache, and locks (but does not delete) the private identity.
 
-The backend returns a `refreshToken` field, but there is no refresh-token endpoint in this repository. After the JWT expires, the user has to sign in again. The frontend can restore an old local session, but the backend will still reject an expired JWT.
+The backend returns only an access JWT; there is no refresh-token endpoint. After the JWT expires, the user has to sign in again. The frontend can restore an old local session, but the backend will reject an expired JWT.
 
 ## Flow 2: add a contact by phone
 
@@ -145,7 +147,7 @@ sequenceDiagram
 ```
 
 1. [`ChatWindow.sendMessage`](../frontend/src/components/chatwindow/ChatWindow.jsx) builds the message content. [`sendChatMessage`](../frontend/src/services/chatService.js) turns a direct payload into JSON text and calls [`encryptMessageEnvelope`](../frontend/src/services/e2eeService.js).
-2. [`messageEncryption.js`](../frontend/src/crypto/protocol/messageEncryption.js) validates the recipient's signed public bundle and local trust pin. It makes a fresh random 32-byte AES content key. ML-KEM-768 and HKDF-SHA256 create wrapping keys for Bob and separately for Alice's history. AES-256-GCM encrypts the content and ML-DSA-65 signs the envelope. The server does **not** receive plaintext, raw AES content key, or private keys.
+2. The SDK [`messageEncryption.js`](../sdk/quantx-pqc/src/protocol/messageEncryption.js) validates the recipient's signed public bundle and local trust pin. It makes a fresh random 32-byte AES content key. ML-KEM-768 and HKDF-SHA256 create wrapping keys for Bob and separately for Alice's history. AES-256-GCM encrypts the content and ML-DSA-65 signs the envelope. The server does **not** receive plaintext, raw AES content key, or private keys.
 3. [`POST /api/chat/messages/send`](../py_backend/app/routes/chat.py) requires a valid user JWT for direct sends, checks the sender/recipient/thread and envelope structure, and checks that the sender's public bundle is registered. It stores the envelope in `messages.body`, records its UUID in `crypto_message_receipts`, and updates the `conversations` summary and unread count. Cryptographic signature verification happens in the receiving browser, not in this route.
 4. [`ChatWindow.jsx`](../frontend/src/components/chatwindow/ChatWindow.jsx) polls open-thread messages about every **2 seconds**. [`fetchThreadMessages`](../frontend/src/services/chatService.js) verifies and decrypts direct envelopes locally. Bad or unavailable keys show an error placeholder, not fallback plaintext. The sidebar polls conversation summaries about every **3 seconds** and attempts to decrypt the last-message preview locally.
 5. Opening a direct chat calls `markConversationSeen`, updating `messages.read_by`, `messages.delivered_to`, `conversations.last_message_status`, and `conversations.unread_by`. Presence is a separate heartbeat in `users` about every **15 seconds**.
@@ -181,7 +183,7 @@ The call UI is in [`ChatWindow.jsx`](../frontend/src/components/chatwindow/ChatW
 
 ## Admin and educational demo
 
-[`AdminPage.jsx`](../frontend/src/pages/AdminPage.jsx) uses a separate admin sign-in at `POST /api/admin/login`. Backend credentials come from environment settings; they are not a row in `users`. The backend issues an admin-scoped JWT and writes an `admin_login` event. Protected [`admin.py`](../py_backend/app/routes/admin.py) routes list/edit users and show public PQC bundles, encrypted message envelopes, and authentication events. Admin profile edits can change name, email, and phone; PostgreSQL uniqueness still applies. Admin views do not receive raw private keys or plaintext.
+[`AdminPage.jsx`](../frontend/src/pages/AdminPage.jsx) uses a separate admin sign-in at `POST /api/admin/login`. Backend credentials come from environment settings; they are not a row in `users`. The backend issues an admin-scoped JWT and writes an `admin_login` event. Protected [`admin.py`](../py_backend/app/routes/admin.py) routes list/edit users and show public PQC bundles, encrypted message envelopes, and authentication events. Admin profile edits can change name, email, and phone; PostgreSQL uniqueness still applies. The account list omits contact graphs, phone lookup aliases, profile media URLs, password hashes, private keys, and message plaintext.
 
 The **How it works** page has an illustrative animation and a separate real live capture. Admin starts a ten-minute `crypto_demo_sessions` record. A logged-in user's browser sends stage names to `/api/crypto/activity`; valid events go to `crypto_demo_events`. The admin polls those events and can inspect the user's registered public bundle and latest encrypted packet. The user's optional Profile key inspector reads the private keys **locally from that user's browser IndexedDB**, not through an admin API.
 
@@ -192,14 +194,14 @@ The **How it works** page has an illustrative animation and a separate real live
 | Prefix / file | Main purpose | Authentication in current route code |
 | --- | --- | --- |
 | [`/api/auth`](../py_backend/app/routes/auth.py) | Register, login, profile update | Register/login public; profile update user JWT |
-| [`/api/users`](../py_backend/app/routes/users.py) | Phone lookup, profile, presence, contacts | Phone availability public; most profile/contact routes user JWT |
-| [`/api/thread`](../py_backend/app/routes/thread.py) | User/contact list, conversations, groups, channels, delivery | Only `/users` uses user JWT; others currently use supplied IDs or are public |
-| [`/api/chat`](../py_backend/app/routes/chat.py) | Message send/read/edit/delete, read status, call logs/signals, conversation metadata | Direct send/read/edit use user JWT; several delete, metadata, call, and signal routes do not |
+| [`/api/users`](../py_backend/app/routes/users.py) | Authenticated phone lookup, own profile, presence, contacts | User JWT; profile/contact mutations are restricted to the authenticated account |
+| [`/api/thread`](../py_backend/app/routes/thread.py) | User/contact list, conversations, groups, channels, delivery | Protected routes use user JWT and caller/resource membership checks; channel discovery metadata is visible to authenticated users |
+| [`/api/chat`](../py_backend/app/routes/chat.py) | Message send/read/edit/delete, read status, call logs/signals, conversation metadata | Protected with user JWT, thread membership, caller-scoped updates, and call-session checks |
 | [`/api/keys/v2`](../py_backend/app/routes/crypto_keys.py) | Public PQC identity registration and lookup | User JWT |
 | [`/api/crypto`](../py_backend/app/routes/crypto_activity.py) | Metadata-only live-demo events | User JWT |
-| [`/api/community`](../py_backend/app/routes/community.py) | Groups, channels, membership, follows | No user JWT dependency in current file |
-| [`/api/media`](../py_backend/app/routes/media.py) | Local file upload/read/delete | No user JWT dependency in current file |
-| [`/api/admin`](../py_backend/app/routes/admin.py) | Admin login, directory, edits, crypto records/live demo | Login public; remaining routes admin JWT |
+| [`/api/community`](../py_backend/app/routes/community.py) | Groups, channels, membership, follows | User JWT plus creator/member/admin/follower role checks |
+| [`/api/media`](../py_backend/app/routes/media.py) | Local file upload/read/delete | Upload/delete require user JWT and owner/resource checks; private reads require bearer and membership authorization |
+| [`/api/admin`](../py_backend/app/routes/admin.py) | Admin login, minimized directory, edits, crypto records/live demo | Login is public and rate-limited; remaining routes require admin JWT |
 | [`/api/keys`](../py_backend/app/routes/keys.py) | Retired older key API | Returns retired-protocol response |
 
 FastAPI also serves `/api/health`, `/api/health/db`, and the built React site from [`main.py`](../py_backend/app/main.py). It exposes generated interactive API documentation at `/docs` when the backend runs.
@@ -210,11 +212,11 @@ FastAPI also serves `/api/health`, `/api/health/db`, and the built React site fr
 | --- | --- | --- |
 | React library | `useState`, `useEffect`, `useMemo`, `useRef`, component rendering | `App`, `ChatWindow`, admin and profile pages |
 | Browser platform | `fetch`, `localStorage`, `sessionStorage`, IndexedDB, `setInterval`, `crypto.getRandomValues`, Web Crypto `crypto.subtle`, `getUserMedia`, `RTCPeerConnection` | API transport, sessions, local identity store, polling, AES/HKDF, calls |
-| `@noble/post-quantum` | ML-KEM-768 and ML-DSA-65 implementations | [`postQuantum.js`](../frontend/src/crypto/providers/postQuantum.js) wraps keygen, encapsulation, signing, verification |
+| `@noble/post-quantum` | ML-KEM-768 and ML-DSA-65 implementations | The SDK provider [`postQuantum.js`](../sdk/quantx-pqc/src/providers/postQuantum.js) wraps keygen, encapsulation, signing, verification |
 | FastAPI / Pydantic | HTTP routing, dependency injection, request models and validation | Routers and [`e2ee.py`](../py_backend/app/schemas/e2ee.py) |
 | `psycopg2`, `passlib`, `python-jose` | PostgreSQL driver/pool, Argon2 hashing, JWT encode/decode | [`db.py`](../py_backend/app/db.py), [`passwords.py`](../py_backend/app/security/passwords.py), [`jwt_service.py`](../py_backend/app/security/jwt_service.py) |
 | PostgreSQL | `now()`, `uuid_generate_v4()`, JSONB operators, `jsonb_set`, `array_append`, unique indexes | SQL in schema and route files |
-| **Project-written** | `apiRequest`, `phone_variants`, `q`, `authenticated_user`, `conversationIdFor`, `sendChatMessage`, `fetchThreadMessages`, `createMessageEncryption`, `deriveWrappingKey`, `seal`, `open`, `beginPqcActivity`, `startCall`, `deleteForMe` | Glue and application rules implemented in this repository |
+| **Project-written** | `apiRequest`, `phone_variants`, `q`, `authenticated_user`, `conversationIdFor`, `sendChatMessage`, `fetchThreadMessages`, `createQuantxPqcSdk`, `beginPqcActivity`, `startCall`, `deleteForMe` | Application glue and SDK protocol rules implemented in this repository |
 
 ### Project function directory
 
@@ -224,32 +226,33 @@ This is the index of the main project-written functions. The linked files contai
 | --- | --- | --- |
 | [`App.js`](../frontend/src/App.js) | `submitAuth`, `addContactByPhone`, `handleCreateGroup`, `handleCreateChannel`, `savePhoneNumber`, `logout` | Top-level UI actions and refresh effects |
 | [`authService.js`](../frontend/src/services/authService.js) | `onAuthStateChanged`, `ensureEncryptionIdentity`, `createUserWithEmailAndPassword`, `signInWithEmailAndPassword`, `updateProfile`, `signOut` | Local session and identity registration |
-| [`userService.js`](../frontend/src/services/userService.js) | `checkPhoneAvailability`, `fetchUserProfile`, `updateMyPhoneNumber`, `setPresence`, `updateUserProfile`, `addContactByPhoneApi` | User/profile API requests |
+| [`userService.js`](../frontend/src/services/userService.js) | `fetchUserProfile`, `updateMyPhoneNumber`, `setPresence`, `updateUserProfile`, `addContactByPhoneApi` | User/profile API requests |
 | [`threadService.js`](../frontend/src/services/threadService.js) | `fetchUsers`, `fetchConversations`, `markDelivered`, `fetchGroups`, `fetchChannels`, `hydrateConversationPreviews` | Sidebar lists and decrypted previews |
 | [`chatService.js`](../frontend/src/services/chatService.js) | `sendChatMessage`, `editChatMessage`, `deleteChatMessageForMe`, `deleteChatMessageForEveryone`, `fetchThreadMessages`, `markConversationSeen`, `fetchCallLogs`, `fetchSignals`, `addConversationSignal`, `clearConversationForUser` | Message encryption handoff, transport, and call API requests |
 | [`ChatWindow.jsx`](../frontend/src/components/chatwindow/ChatWindow.jsx) | `sendMessage`, `editMessage`, `deleteForMe`, `deleteForEveryone`, `startCall`, `acceptCall`, `endCall`, `sendCallSignal`, `saveCallLogAndMessage` | Actions inside the open conversation |
 | [`mediaService.js`](../frontend/src/services/mediaService.js) | `uploadMedia`, `uploadEncryptedMedia`, `resolveEncryptedMedia`, `clearDecryptedAttachments` | File upload and browser-side direct-file decryption |
 | [`communityService.js`](../frontend/src/services/communityService.js) | `createGroup`, `leaveGroupApi`, `addGroupMemberApi`, `removeGroupMemberApi`, `toggleGroupAdminApi`, `createChannel`, `followChannel`, `unfollowChannel` | Group/channel requests |
 | [`adminService.js`](../frontend/src/services/adminService.js) | `signInAdmin`, `fetchAdminUsers`, `updateAdminUser`, `fetchAdminCryptoOverview`, `fetchAdminCryptoItems`, `startAdminLiveDemo`, `stopAdminLiveDemo`, `fetchAdminLiveDemo` | Admin requests |
-| [`messageEncryption.js`](../frontend/src/crypto/protocol/messageEncryption.js) | `createMessageEncryption` returning `register`, `encrypt`, `decrypt`, `safetyNumber`, `trustContact` | Direct-message PQC protocol |
-| [`symmetric.js`](../frontend/src/crypto/primitives/symmetric.js) and [`attachmentEncryption.js`](../frontend/src/crypto/protocol/attachmentEncryption.js) | `deriveWrappingKey`, `seal`, `open`, `encryptAttachment`, `decryptAttachment` | HKDF/AES operations and direct files |
+| [`sdk/quantx-pqc/src/index.js`](../sdk/quantx-pqc/src/index.js) and [`messageEncryption.js`](../sdk/quantx-pqc/src/protocol/messageEncryption.js) | `createQuantxPqcSdk`, `registerIdentity`, `encryptMessage`, `decryptMessage`, `safetyNumber`, `trustContactIdentity` | Direct-message PQC protocol |
+| [`symmetric.js`](../sdk/quantx-pqc/src/primitives/symmetric.js) and [`attachmentEncryption.js`](../sdk/quantx-pqc/src/protocol/attachmentEncryption.js) | HKDF/AES operations and `encryptAttachmentBytes` / `decryptAttachmentBytes` | SDK cryptographic primitives and direct files |
 | [`db.py`](../py_backend/app/db.py) and [`request_auth.py`](../py_backend/app/security/request_auth.py) | `get_conn`, `q`, `init_db`, `db_healthcheck`, `authenticated_user` | SQL connection/queries and bearer-token checks |
 | [`auth.py`](../py_backend/app/routes/auth.py), [`users.py`](../py_backend/app/routes/users.py), [`thread.py`](../py_backend/app/routes/thread.py) | `register`, `login`, `update_profile`, `add_contact`, `update_my_phone`, `set_presence`, `conv`, `groups`, `channels` | Account, contact, and list HTTP handlers |
 | [`chat.py`](../py_backend/app/routes/chat.py) | `send`, `edit`, `delme`, `delall`, `list_messages`, `seen`, `addlog`, `addsig`, `clear` | Message, deletion, status, and call HTTP handlers |
 | [`crypto_keys.py`](../py_backend/app/routes/crypto_keys.py), [`crypto_activity.py`](../py_backend/app/routes/crypto_activity.py), [`admin.py`](../py_backend/app/routes/admin.py) | `register`, `bundle`, `record_activity`, `list_users`, `update_user`, `crypto_messages`, `start_live_demo`, `get_live_demo` | Public-key registry and admin displays |
 
-For example, `crypto.subtle.encrypt` is a browser API, while this project's [`seal`](../frontend/src/crypto/primitives/symmetric.js) chooses AES-GCM, creates a fresh nonce, passes authenticated data, and returns the app's `{ nonce, ciphertext }` shape. `ml_kem768.encapsulate` is from a package; this project's [`encrypt`](../frontend/src/crypto/protocol/messageEncryption.js) decides when to use it, how to derive a wrapping key, what to sign, and how to package the result. `createUserWithEmailAndPassword` and `onAuthStateChanged` are **custom functions in `authService.js`**, despite their familiar names.
+For example, `crypto.subtle.encrypt` is a browser API, while the SDK [`seal`](../sdk/quantx-pqc/src/primitives/symmetric.js) chooses AES-GCM, creates a fresh nonce, passes authenticated data, and returns the SDK's `{ nonce, ciphertext }` shape. `ml_kem768.encapsulate` is from a package; the SDK [`messageEncryption.js`](../sdk/quantx-pqc/src/protocol/messageEncryption.js) decides when to use it, how to derive a wrapping key, what to sign, and how to package the result. `createUserWithEmailAndPassword` and `onAuthStateChanged` are **custom functions in `authService.js`**, despite their familiar names.
 
-## Current implementation gaps to know about
+## Current limitations and unverified behavior
 
-These are observations from source code, not a live security test:
+- **Live verification:** 39 backend tests passed on an isolated PostgreSQL cluster, and two Chromium profiles passed direct-message send/receive, encrypted attachment retrieval, reload/history, vault unlock, replay/signature rejection, and CSP checks. This does not verify browser call negotiation or a full group/channel workflow. See [`TESTING.md`](TESTING.md).
+- **Deletion is not physical erasure:** delete-for-everyone clears the stored message body, while caller-only deletion and clear use per-user hidden state. Backups and external logs are outside that behavior.
+- **One public PQC device per account:** `crypto_public_identities` uses `(user_id, suite_id)` as its primary key, so a new device replaces the registered bundle. Existing envelopes remain tied to the old device's private key.
+- **Key lifecycle:** IndexedDB identity bytes are protected by the password-unlocked vault, and encrypted backup/import is available. There is no server-side session revocation, key rotation/revocation, or multi-device synchronization. JWTs use sessionStorage but remain accessible to same-origin scripts while a tab is open.
+- **Not end-to-end encrypted:** group/channel posts and attachments, signaling, call logs, and WebRTC media are outside the direct-message protocol.
+- **Community UI compatibility:** live PostgreSQL checks cover group role/removal and membership-bound media. A complete browser group/channel workflow has not been run; the UI states these messages are not end-to-end encrypted.
+- **Operational gaps:** shared PostgreSQL counters are covered by concurrent-thread live tests, but no separately deployed worker-process cluster has been exercised. A GitHub Actions workflow now checks the Python/PostgreSQL suite, Node SDK and UI policy, frontend build, and SDK artifact; its hosted run is pending and it omits the full Chromium application E2E and security scans. There is no tested production proxy/TLS deployment or independent security audit.
 
-1. **Call state is incomplete:** `callState` sent by the frontend is ignored by `/api/chat/conversations/meta`, and the database has no matching column. Call-log JSON shape also differs between API and UI. WebRTC signaling code exists, but full calls are not confirmed by the current code path.
-2. **Deletion is a flag:** “delete for everyone” leaves the encrypted envelope in `messages.body`; “delete for me” and clear hide rows for a user. These actions are not physical database erasure.
-3. **Several routes trust client-supplied IDs:** message deletion/flags, call signals/logs, conversation metadata, parts of `/api/thread`, `/api/community`, and `/api/media` lack a user-JWT dependency. Do not treat a frontend button restriction as server authorization.
-4. **Community features have route/shape gaps:** `communityService.updateGroupProfileApi` calls `PATCH /api/community/groups/{id}/profile`, but that backend route is absent. Group/channel list routes return SQL field names such as `member_ids` and `follower_ids`, while several UI components expect `memberIds` and `followerIds`.
-5. **One public PQC device per account:** `crypto_public_identities` has primary key `(user_id, suite_id)`, so another browser for the same account overwrites the registered bundle. Existing messages remain tied to the original device's private key.
-6. **Session refresh is missing:** a `refreshToken` is returned at login but no refresh endpoint consumes it. Expired bearer JWTs require a new sign-in.
+See the [endpoint matrix](ENDPOINT_AUTHORIZATION.md), [security remediation record](SECURITY_REMEDIATION.md), and [migration notes](MIGRATION.md) for implemented policy and remaining work.
 
 ## Read-only PostgreSQL inspection
 

@@ -32,8 +32,6 @@ def _to_user_payload(row: dict | None) -> dict | None:
         'displayName': row.get('display_name') or '',
         'email': row.get('email') or '',
         'phoneNumber': row.get('phone_number') or '',
-        'phoneLookupKeys': row.get('phone_lookup_keys') or [],
-        'contacts': row.get('contacts') or [],
         'isOnline': _is_currently_online(row),
         'lastSeen': row.get('last_seen'),
         'activeAt': row.get('active_at'),
@@ -42,15 +40,6 @@ def _to_user_payload(row: dict | None) -> dict | None:
         'photoURL': row.get('photo_url') or '',
         'logoURL': row.get('logo_url') or '',
     }
-
-
-@router.post('/check-phone')
-def check_phone(body: dict):
-    phone = body.get('phoneNumber')
-    must(phone, 'phoneNumber')
-    variants = phone_variants(phone)
-    row = q("SELECT uid FROM users WHERE phone_number = ANY(%s) OR phone_lookup_keys && %s LIMIT 1", (variants, variants), fetch='one')
-    return {'available': row is None, 'normalizedPhone': variants[0], 'phoneVariants': variants}
 
 
 @router.post('/profile')
@@ -70,7 +59,7 @@ def upsert_profile(body: dict, user_id: str = Depends(authenticated_user)):
 def get_profile(uid: str, user_id: str = Depends(authenticated_user)):
     if uid != user_id:
         raise HTTPException(status_code=403, detail='Cannot read another user profile')
-    return {'profile': _to_user_payload(q('SELECT * FROM users WHERE uid=%s', (uid,), fetch='one'))}
+    return {'profile': _to_user_payload(q('SELECT uid,email,display_name,phone_number,is_online,last_seen,active_at,created_at,updated_at,photo_url,logo_url FROM users WHERE uid=%s', (uid,), fetch='one'))}
 
 
 @router.post('/{uid}/presence')
@@ -98,7 +87,7 @@ def update_my_phone(body: dict, user_id: str = Depends(authenticated_user)):
     variants = phone_variants(body['phoneNumber'])
     try:
         row = q(
-            'UPDATE users SET phone_number=%s,phone_lookup_keys=%s,updated_at=now() WHERE uid=%s RETURNING *',
+            'UPDATE users SET phone_number=%s,phone_lookup_keys=%s,updated_at=now() WHERE uid=%s RETURNING uid,email,display_name,phone_number,is_online,last_seen,active_at,created_at,updated_at,photo_url,logo_url',
             (variants[0], variants, user_id),
             fetch='one',
         )
@@ -116,7 +105,7 @@ def add_contact(uid: str, body: dict, user_id: str = Depends(authenticated_user)
     phone = body.get('phoneNumber')
     must(phone, 'phoneNumber')
     variants = phone_variants(phone)
-    candidate = q('SELECT * FROM users WHERE phone_number = ANY(%s) OR phone_lookup_keys && %s LIMIT 1', (variants, variants), fetch='one')
+    candidate = q('SELECT uid,email,display_name,phone_number,is_online,last_seen,active_at,created_at,updated_at,photo_url,logo_url FROM users WHERE phone_number = ANY(%s) OR phone_lookup_keys && %s LIMIT 1', (variants, variants), fetch='one')
     if not candidate:
         raise HTTPException(status_code=404, detail='No account has this phone number yet. Ask that person to save it in their profile.')
     if candidate['uid'] == uid:

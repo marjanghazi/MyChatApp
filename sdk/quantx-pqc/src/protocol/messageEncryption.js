@@ -7,6 +7,13 @@ const VERSION = '2.0';
 const identitySlot = (uid, suite) => `identity:${uid}:${suite}`;
 const pinSlot = (owner, peer, suite) => `trust:${owner}:${peer}:${suite}`;
 const sleep = (milliseconds) => new Promise((resolve) => setTimeout(resolve, milliseconds));
+function cryptoError(code, message) {
+  const error = new Error(message);
+  error.name = 'CryptoProtocolError';
+  error.code = code;
+  return error;
+}
+
 function publicBundle(identity) {
   return {
     protocol_version: VERSION, suite_id: identity.suiteId, user_id: identity.userId,
@@ -21,10 +28,71 @@ function unsignedBundle(bundle) {
 async function validateBundle(bundle, userId, suiteId) {
   const suite = getSuite(suiteId);
   if (bundle?.protocol_version !== VERSION || bundle.suite_id !== suiteId || bundle.user_id !== userId || !bundle.device_id) {
-    throw new Error('Peer has no compatible encryption identity. Ask them to sign in with the updated app.');
+    throw cryptoError('identity_bundle_mismatch', 'Peer has no compatible encryption identity.');
   }
-  if (!await suite.verify(fromBase64(bundle.signature_b64), encodeObject(unsignedBundle(bundle)), fromBase64(bundle.signing_public_key_b64))) {
-    throw new Error('Invalid identity signature');
+  try {
+    if (fromBase64(bundle.encryption_public_key_b64).length !== 1184 ||
+        fromBase64(bundle.signing_public_key_b64).length !== 1952 ||
+        fromBase64(bundle.signature_b64).length !== 3309 ||
+        !await suite.verify(fromBase64(bundle.signature_b64), encodeObject(unsignedBundle(bundle)), fromBase64(bundle.signing_public_key_b64))) {
+      throw cryptoError('identity_signature_invalid', 'Identity signature verification failed.');
+    }
+  } catch (error) {
+    if (error?.code) throw error;
+    throw cryptoError('identity_bundle_malformed', 'Identity bundle encoding is invalid.');
+  }
+}
+
+function validateEnvelopeStructure(payload) {
+  const required = ['protocol_version', 'suite_id', 'kex_algorithm', 'signature_algorithm', 'kdf_algorithm', 'cipher', 'type',
+    'thread_id', 'sender_user_id', 'recipient_user_id', 'sender_device_id', 'recipient_device_id', 'session_id', 'message_id',
+    'sender_bundle', 'key_wraps', 'aad_b64', 'nonce_b64', 'ciphertext_b64', 'signature_b64'];
+  if (!payload || typeof payload !== 'object' || required.some((field) => !Object.hasOwn(payload, field))) {
+    throw cryptoError('malformed_envelope', 'Required encrypted message fields are missing.');
+  }
+  if (payload.protocol_version !== VERSION || payload.suite_id !== 'pqc' || payload.kex_algorithm !== 'ml-kem-768' ||
+      payload.signature_algorithm !== 'ml-dsa-65' || payload.kdf_algorithm !== 'hkdf-sha256' ||
+      payload.cipher !== 'aes-256-gcm' || payload.type !== 'e2ee') {
+    throw cryptoError('unsupported_envelope', 'Encrypted message uses an unsupported protocol or suite.');
+  }
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(payload.message_id) ||
+      payload.session_id !== payload.message_id || !Array.isArray(payload.key_wraps) || payload.key_wraps.length !== 2) {
+    throw cryptoError('malformed_envelope', 'Encrypted message identifiers or recipient wraps are invalid.');
+  }
+  const allowedBundleFields = ['protocol_version', 'suite_id', 'user_id', 'device_id', 'encryption_public_key_b64', 'signing_public_key_b64', 'signature_b64'];
+  if (Object.keys(payload.sender_bundle || {}).some((key) => !allowedBundleFields.includes(key))) {
+    throw cryptoError('malformed_envelope', 'Sender identity bundle contains unsupported fields.');
+  }
+  const seen = new Set();
+  try {
+    const bundle = payload.sender_bundle || {};
+    if (fromBase64(bundle.encryption_public_key_b64).length !== 1184 || fromBase64(bundle.signing_public_key_b64).length !== 1952 ||
+        fromBase64(bundle.signature_b64).length !== 3309 || fromBase64(payload.nonce_b64).length !== 12 ||
+        fromBase64(payload.signature_b64).length !== 3309 || fromBase64(payload.aad_b64).length > 40_000) {
+      throw cryptoError('malformed_envelope', 'Encrypted message contains invalid cryptographic field lengths.');
+    }
+    const ciphertext = fromBase64(payload.ciphertext_b64);
+    if (ciphertext.length < 16 || ciphertext.length > 2_000_000) {
+      throw cryptoError('malformed_envelope', 'Encrypted message ciphertext length is invalid.');
+    }
+    for (const wrap of payload.key_wraps) {
+      if (!wrap || Object.keys(wrap).some((key) => !['user_id', 'device_id', 'kem_ciphertext_b64', 'nonce_b64', 'wrapped_key_b64'].includes(key))) {
+        throw cryptoError('malformed_envelope', 'Encrypted message recipient wrap is invalid.');
+      }
+      const identity = `${wrap.user_id}\u0000${wrap.device_id}`;
+      if (seen.has(identity) || fromBase64(wrap.kem_ciphertext_b64).length !== 1088 || fromBase64(wrap.nonce_b64).length !== 12 ||
+          fromBase64(wrap.wrapped_key_b64).length !== 48) {
+        throw cryptoError('malformed_envelope', 'Encrypted message recipient wrap is malformed.');
+      }
+      seen.add(identity);
+    }
+  } catch (error) {
+    if (error?.code) throw error;
+    throw cryptoError('malformed_envelope', 'Encrypted message base64 encoding is invalid.');
+  }
+  if (!seen.has(`${payload.sender_user_id}\u0000${payload.sender_device_id}`) ||
+      !seen.has(`${payload.recipient_user_id}\u0000${payload.recipient_device_id}`)) {
+    throw cryptoError('malformed_envelope', 'Encrypted message recipient wraps do not match its context.');
   }
 }
 function coreHeader(envelope) {
@@ -113,7 +181,7 @@ export function createMessageEncryption({ store, apiRequest }) {
       // look tampered with.
       const trusted = Array.isArray(stored) ? stored : (stored ? [stored] : []);
       if (trusted.length && !trusted.includes(current)) {
-        throw new Error('Contact encryption identity changed. Open the chat menu, choose Safety number, compare it on both devices, then choose OK.');
+        throw cryptoError('contact_identity_changed', 'Contact encryption identity changed. Verify the safety number before continuing.');
       }
       if (commit && !trusted.includes(current)) await store.set(key, [...trusted, current]);
     });
@@ -215,7 +283,7 @@ export function createMessageEncryption({ store, apiRequest }) {
   }
 
   async function decrypt({ threadId, payload, userId, senderUid, recipientUid, onProgress }) {
-    if (payload.protocol_version !== VERSION) throw new Error('Legacy message uses an insecure retired protocol');
+    validateEnvelopeStructure(payload);
     const suite = getSuite(payload.suite_id);
     const mismatches = [];
     if (payload.thread_id !== threadId) mismatches.push('thread');
@@ -227,41 +295,53 @@ export function createMessageEncryption({ store, apiRequest }) {
     if (payload.kdf_algorithm !== 'hkdf-sha256') mismatches.push('KDF');
     if (payload.cipher !== 'aes-256-gcm') mismatches.push('cipher');
     if (payload.session_id !== payload.message_id) mismatches.push('message identifier');
-    if (mismatches.length) throw new Error(`Encrypted message context mismatch (${mismatches.join(', ')})`);
+    if (mismatches.length) throw cryptoError('context_mismatch', 'Encrypted message does not match this conversation and participant.');
     const senderBundle = payload.sender_bundle;
     await validateBundle(senderBundle, senderUid, suite.id);
-    if (senderBundle.device_id !== payload.sender_device_id) throw new Error('Sender device mismatch');
+    if (senderBundle.device_id !== payload.sender_device_id) throw cryptoError('sender_device_mismatch', 'Sender device does not match the signed identity.');
     await checkTrust(userId, senderBundle);
-    if (payload.aad_b64 !== toBase64(encodeObject(header(payload)))) throw new Error('Message metadata was modified');
+    if (payload.aad_b64 !== toBase64(encodeObject(header(payload)))) throw cryptoError('authenticated_metadata_mismatch', 'Authenticated message metadata was modified.');
     onProgress?.('dsa', 'active');
     const dsaStart = performance.now();
-    if (!await suite.verify(fromBase64(payload.signature_b64), signedMessage(payload), fromBase64(senderBundle.signing_public_key_b64))) {
-      throw new Error('Message signature verification failed');
+    try {
+      if (!await suite.verify(fromBase64(payload.signature_b64), signedMessage(payload), fromBase64(senderBundle.signing_public_key_b64))) {
+        throw cryptoError('message_signature_invalid', 'Message signature verification failed.');
+      }
+    } catch (error) {
+      if (error?.code) throw error;
+      throw cryptoError('message_signature_invalid', 'Message signature verification failed.');
     }
     onProgress?.('dsa', 'done', null, { durationMs: performance.now() - dsaStart,
       metrics: { signatureBytes: fromBase64(payload.signature_b64).length } });
     const identity = await store.get(identitySlot(userId, suite.id));
-    if (!identity) throw new Error('Message keys are not available in this browser');
-    if (userId === senderUid && canonical(senderBundle) !== canonical(identity.bundle)) throw new Error('Own signing identity mismatch');
+    if (!identity) throw cryptoError('local_identity_missing', 'Message keys are not available in this browser.');
+    if (userId === senderUid && canonical(senderBundle) !== canonical(identity.bundle)) throw cryptoError('local_identity_mismatch', 'Local signing identity does not match this message.');
     const expectedDevice = userId === senderUid ? payload.sender_device_id : payload.recipient_device_id;
     const wrap = payload.key_wraps.find((entry) => entry.user_id === userId && entry.device_id === identity.deviceId);
-    if (!wrap || identity.deviceId !== expectedDevice) throw new Error('Message belongs to another device');
+    if (!wrap || identity.deviceId !== expectedDevice) throw cryptoError('recipient_device_mismatch', 'Message belongs to another device.');
     const context = encodeObject({ ...coreHeader(payload), user_id: wrap.user_id, device_id: wrap.device_id, kem_ciphertext_b64: wrap.kem_ciphertext_b64 });
     onProgress?.('kem', 'active');
     const kemStart = performance.now();
-    const secret = await suite.decapsulate(fromBase64(wrap.kem_ciphertext_b64), identity.encryption.secretKey);
+    let secret;
+    try { secret = await suite.decapsulate(fromBase64(wrap.kem_ciphertext_b64), identity.encryption.secretKey); }
+    catch { throw cryptoError('kem_decapsulation_failed', 'Message key agreement failed.'); }
     onProgress?.('kem', 'done', null, { durationMs: performance.now() - kemStart,
       metrics: { kemCiphertextBytes: fromBase64(wrap.kem_ciphertext_b64).length } });
     onProgress?.('kdf', 'active');
     const kdfStart = performance.now();
-    const wrappingKey = await deriveWrappingKey(secret, context);
+    let wrappingKey;
+    try { wrappingKey = await deriveWrappingKey(secret, context); }
+    catch { secret.fill(0); throw cryptoError('key_derivation_failed', 'Message key derivation failed.'); }
     onProgress?.('kdf', 'done', null, { durationMs: performance.now() - kdfStart });
     let contentKey;
     try {
       onProgress?.('aes', 'active');
       const aesStart = performance.now();
-      contentKey = await open(wrappingKey, fromBase64(wrap.wrapped_key_b64), fromBase64(wrap.nonce_b64), context);
-      const bytes = await open(contentKey, fromBase64(payload.ciphertext_b64), fromBase64(payload.nonce_b64), fromBase64(payload.aad_b64));
+      try { contentKey = await open(wrappingKey, fromBase64(wrap.wrapped_key_b64), fromBase64(wrap.nonce_b64), context); }
+      catch { throw cryptoError('content_key_authentication_failed', 'Message key authentication failed.'); }
+      let bytes;
+      try { bytes = await open(contentKey, fromBase64(payload.ciphertext_b64), fromBase64(payload.nonce_b64), fromBase64(payload.aad_b64)); }
+      catch { throw cryptoError('ciphertext_authentication_failed', 'Message authentication failed.'); }
       onProgress?.('aes', 'done', null, { durationMs: performance.now() - aesStart,
         metrics: { plaintextBytes: bytes.length, ciphertextBytes: fromBase64(payload.ciphertext_b64).length,
           nonceBytes: fromBase64(payload.nonce_b64).length } });

@@ -12,6 +12,10 @@
 
 [Word handbook](QUANTX_Project_Handbook.docx) · [Data flow guide](docs/PROJECT_DATA_FLOW.md)
 
+[Endpoint authorization matrix](docs/ENDPOINT_AUTHORIZATION.md)
+
+[PQC SDK guide](sdk/quantx-pqc/README.md) · [SDK developer portal](/developers) · [Security record](docs/SECURITY_REMEDIATION.md)
+
 </div>
 
 ---
@@ -27,10 +31,14 @@ Only the PQC suite is active in the frontend and accepted by the API. The former
 provider remains commented in `frontend/src/crypto/providers/classical.js`. Existing classical
 database rows are preserved, but the PQC-only client cannot decrypt that history.
 
-> **Project scope:** Direct messages and direct-chat attachments use browser-side end-to-end
+> **Project scope:** New direct messages and direct-chat attachments use browser-side end-to-end
 > encryption. Group/channel posts, call media, signaling, and call logs are outside that E2EE
 > implementation. QuantX is an educational prototype, not an audited production messenger or
 > FIPS-validated product.
+
+New direct-message sends require the current encrypted protocol. Older direct-message history may
+predate it and remain plaintext in the database; the application does not retroactively encrypt or
+delete that history.
 
 ## Features
 
@@ -71,6 +79,7 @@ Encryption coverage is narrower than the overall feature set:
 | Media storage                | Local filesystem storage served through the Python backend     |
 | Calling                      | Browser media APIs and WebRTC                                  |
 | Presentation                 | Browser-based cryptography walkthrough and envelope inspection |
+| Reusable cryptography       | `@quantx/pqc-sdk` workspace package and installable npm tarball |
 
 The only application backend is the FastAPI/PostgreSQL service in **`py_backend/`**.
 
@@ -159,17 +168,12 @@ MyChatApp/
 │   │   │   ├── chatwindow/             Messages, composer, calls, voice, and previews
 │   │   │   ├── community/              Group and channel interfaces
 │   │   │   └── crypto/                 Live protocol demonstration
-│   │   ├── crypto/
-│   │   │   ├── demo/                   Isolated in-memory protocol walkthrough
-│   │   │   ├── providers/              Active PQC and commented historical provider
-│   │   │   ├── primitives/             Encoding, HKDF, and AES-GCM helpers
-│   │   │   ├── protocol/               Message and attachment encryption
-│   │   │   ├── storage/                IndexedDB identity and trust storage
-│   │   │   └── suites.js               PQC-only provider registry
+│   │   ├── crypto/                     Application activity and SDK-backed demo state
 │   │   ├── pages/                      Public landing page and authentication
 │   │   ├── services/                   API, auth, chat, community, media, and E2EE facade
 │   │   └── App.js                      Application composition
 │   └── .env.example                    Frontend configuration template
+├── sdk/quantx-pqc/                  Independent ESM SDK, tests, examples, and developer portal
 ├── py_backend/
 │   ├── app/
 │   │   ├── routes/                     Auth, chat, public keys, users, threads, and media
@@ -178,14 +182,19 @@ MyChatApp/
 │   │   ├── db.py                       Connections, queries, and schema initialization
 │   │   ├── schema.sql                  PostgreSQL schema and additive crypto tables
 │   │   └── main.py                     FastAPI application
+│   ├── migrations/                      Numbered, checksummed PostgreSQL migrations
+│   └── tests/                           Unit and live PostgreSQL authorization tests
 │   ├── local_media/                    Runtime media files
 │   └── requirements.txt                Backend runtime dependencies
 ├── package.json                        npm workspace and application scripts
 └── README.md
 ```
 
-The active E2EE implementation is in **`frontend/src/crypto/`**. The Python backend validates and
-relays encrypted envelopes; browser providers perform the cryptographic operations.
+The reusable message and attachment cryptography is in **`sdk/quantx-pqc/`**. QuantX Chat calls
+that SDK from its E2EE, profile-key inspection, and media services; no separate frontend protocol
+implementation is shipped. Its live walkthrough uses the same package.
+The Python backend validates and relays encrypted envelopes; cryptographic operations stay in the
+browser or Node runtime.
 
 ## Jury walkthrough
 
@@ -265,8 +274,8 @@ POSTGRES_PASSWORD=replace-with-your-local-password
 JWT_SECRET=replace-with-a-random-secret-of-at-least-32-characters
 JWT_TTL_MINUTES=60
 
-ADMIN_EMAIL=admin@gmail.com
-ADMIN_PASSWORD=admin123
+ADMIN_EMAIL=replace-with-your-admin-email
+ADMIN_PASSWORD=replace-with-a-long-random-admin-password
 
 LOCAL_MEDIA_ROOT=./local_media
 POSTGRES_POOL_MIN=1
@@ -314,9 +323,11 @@ Create the database named in your configuration. For the example configuration:
 createdb -h localhost -U postgres quantx_db
 ```
 
-Skip creation if the database already exists. On backend startup, the application creates missing
-tables and applies its additive compatibility migrations. The crypto tables store public identity
-bundles and durable message receipts. Existing messages are not automatically deleted.
+Skip creation if the database already exists. On the first startup, the application applies its
+versioned schema baseline and numbered additive migrations. Later starts verify migration checksums
+and apply only newer versions. The crypto tables store public identity bundles and durable message
+receipts. Existing messages are not automatically deleted. Back up persistent databases before
+upgrades; see the [migration guidance](docs/MIGRATION.md).
 
 ### 5. Start the Python backend
 
@@ -383,8 +394,9 @@ cannot decrypt them; it never falls back to classical cryptography.
 
 Open `/admin` and sign in with the backend `ADMIN_EMAIL` and `ADMIN_PASSWORD`. The default
 credentials in the example configuration are for local development; change them before exposing the
-application. The **Users** module displays profiles, contacts, and activity, and lets admins edit
-names, email addresses, and phone numbers. Password hashes and message plaintext are never returned.
+application. The **Users** module displays a minimized account summary and lets admins edit names,
+email addresses, and phone numbers. The account list omits contact graphs, phone lookup aliases, and
+profile media URLs. Password hashes and message plaintext are never returned.
 
 To capture real browser activity in **How it works · Live demo**:
 
@@ -447,17 +459,24 @@ PostgreSQL stores application records, encrypted direct-message envelopes, publi
 message receipts. Local media storage holds uploads; direct attachments arrive as ciphertext, while
 other upload categories are outside the E2EE scope.
 
-Direct-message routes enforce bearer identity and envelope-context checks. Other legacy application
-routes have not all received an equivalent authorization audit.
+Stateful chat, community, thread, and media routes enforce bearer identity and resource-level access
+checks. Direct messages also require a valid signed protocol v2 envelope and registered sender and
+recipient devices. See the [endpoint authorization matrix](docs/ENDPOINT_AUTHORIZATION.md) for each
+route's policy and the regression coverage.
 
 Use the running backend's [`/docs`](http://localhost:4000/docs) page for endpoint parameters and
 request/response schemas.
 
 ## Build check
 
-From the repository root, run `npm run build --workspace frontend` to compile the production
-frontend. For the presentation, use the live browser demo to show real key sizes, envelope size,
-local timings, and tamper rejection on the device in front of the jury.
+From the repository root, run `npm run test:sdk`, `npm run test:crypto --workspace frontend`,
+`npm run build --workspace frontend`, and (with local Chromium available) `npm run test:browser-sdk`.
+Run `python3 scripts/phase2_live_test_runner.py` for the live PostgreSQL authorization suite and
+two isolated Chromium profiles. It creates and removes only its own temporary test cluster and uses
+synthetic accounts. Genuine browser screenshots and coverage are listed in the [testing record](docs/TESTING.md).
+Run `npm run pack:sdk` to build the local installable SDK
+tarball under `sdk/artifacts/`. For the presentation, use the live browser demo to show real key
+sizes, envelope size, local timings, and tamper rejection on the device in front of the jury.
 
 ## Security boundaries and current limitations
 
@@ -468,10 +487,10 @@ local timings, and tamper rejection on the device in front of the jury.
   FIPS-validated.
 - **Direct-message scope:** group/channel posts, calling transport, profiles, and traffic metadata
   are outside the direct-message E2EE protocol.
-- **Local device trust:** IndexedDB keeps private material off the server, but does not protect it
-  from malicious same-origin JavaScript, XSS, or a compromised browser/OS.
-- **History and device recovery:** there is no automatic private-key backup or multi-device
-  synchronization. Preserve the original browser storage to retain access to its messages.
+- **Local device trust:** a password-unlocked vault encrypts persisted identity bytes in IndexedDB.
+  Keys remain available to same-origin code while unlocked, and passwords/backups are user's responsibility.
+- **History and device recovery:** encrypted export/import is available, but there is no automatic
+  private-key backup or multi-device synchronization. Preserve a valid backup to retain access.
 - **No ratchet guarantees:** the envelope design does not claim Double Ratchet forward secrecy or
   post-compromise recovery. Long-lived identity compromise can expose captured history for that
   identity.
@@ -480,6 +499,10 @@ local timings, and tamper rejection on the device in front of the jury.
 - **Calling and hosting:** microphone/camera permissions and WebRTC connectivity depend on the
   browser and network. Successful localhost tests do not establish internet-wide calling
   reliability.
+- **Operational rate limits:** registration, login, admin login, message, call-signal, and media
+  limits use shared PostgreSQL counters when `RATE_LIMIT_BACKEND=postgres`. Production requires this
+  mode; it fails closed if the database limiter is unavailable. Read-heavy admin routes have no
+  dedicated rate limit yet.
 
 These boundaries are part of the project explanation and should remain visible when presenting or
 extending the application.

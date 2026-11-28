@@ -29,10 +29,30 @@ init_db()
 app = FastAPI(title='pqc-chat-backend', version='1.1.0')
 frontend_build = Path(__file__).resolve().parents[2] / 'frontend' / 'build'
 
+
+@app.middleware('http')
+async def security_response_headers(request: Request, call_next):
+    response = await call_next(request)
+    response.headers.setdefault('X-Content-Type-Options', 'nosniff')
+    response.headers.setdefault('Referrer-Policy', 'strict-origin-when-cross-origin')
+    response.headers.setdefault('X-Frame-Options', 'DENY')
+    response.headers.setdefault('Permissions-Policy', 'camera=(self), microphone=(self), geolocation=()')
+    # Swagger/ReDoc generate inline code for their development UI. Keep them
+    # outside the application CSP; do not apply this exception to app routes.
+    if request.url.path not in {'/docs', '/redoc', '/openapi.json', '/docs/oauth2-redirect'}:
+        response.headers.setdefault(
+            'Content-Security-Policy',
+            "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; "
+            "font-src 'self' data: https://fonts.gstatic.com; img-src 'self' data: blob: https:; "
+            "connect-src 'self' blob:; media-src 'self' blob:; object-src 'none'; "
+            "base-uri 'self'; form-action 'self'; frame-ancestors 'none'",
+        )
+    return response
+
 origins = cors_origins()
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=origins or ['*'],
+    allow_origins=origins or ['http://localhost:3000'],
     allow_credentials=True,
     allow_methods=['*'],
     allow_headers=['*'],
@@ -53,7 +73,8 @@ def health():
 
 @app.get('/api/health/db')
 def health_db():
-    return db_healthcheck()
+    db_healthcheck()
+    return {'ok': True}
 
 
 app.include_router(auth_router)
@@ -105,5 +126,6 @@ async def validation_exception_handler(_request: Request, exc: RequestValidation
 
 
 @app.exception_handler(Exception)
-async def unhandled_exception_handler(_request: Request, exc: Exception):
-    return JSONResponse(status_code=500, content={'message': str(exc) or 'Internal Server Error'})
+async def unhandled_exception_handler(_request: Request, _exc: Exception):
+    # Details belong in server logs; returning them can disclose SQL, paths, or secrets.
+    return JSONResponse(status_code=500, content={'message': 'Internal server error'})

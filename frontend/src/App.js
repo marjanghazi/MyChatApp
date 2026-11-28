@@ -2,11 +2,20 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import {
   createUserWithEmailAndPassword,
   ensureEncryptionIdentity,
+  finishIdentitySetup,
   onAuthStateChanged,
   signInWithEmailAndPassword,
   signOut,
   updateProfile,
 } from "./services/authService";
+import {
+  exportIdentityVaultBackup,
+  hasStoredIdentity,
+  importIdentityVaultBackup,
+  isIdentityVaultUnlocked,
+  lockIdentityVault,
+  unlockIdentityVault,
+} from "./services/e2eeService";
 import CreateGroupModal   from "./components/community/CreateGroupModal";
 import CreateChannelModal from "./components/community/CreateChannelModal";
 import GroupDetailsPage from "./components/community/GroupDetailsPage";
@@ -23,7 +32,6 @@ import {
 } from "./services/communityService";
 import {
   addContactByPhoneApi,
-  checkPhoneAvailability,
   fetchUserProfile,
   setPresence,
   updateUserProfile,
@@ -72,6 +80,11 @@ function App() {
   const [authForm,          setAuthForm]          = useState({ displayName: "", phoneNumber: "", email: "", password: "" });
   const [authLoading,       setAuthLoading]       = useState(false);
   const [authError,         setAuthError]         = useState("");
+  const [vaultLocked,       setVaultLocked]       = useState(false);
+  const [vaultPassword,     setVaultPassword]     = useState("");
+  const [vaultUnlockError,  setVaultUnlockError]  = useState("");
+  const [vaultUnlocking,    setVaultUnlocking]    = useState(false);
+  const [identitySetupRequired, setIdentitySetupRequired] = useState(false);
   const [allUsers,          setAllUsers]          = useState([]);
   const [conversations,     setConversations]     = useState({});
   const [selectedUser,      setSelectedUser]      = useState(null);
@@ -109,12 +122,27 @@ function App() {
       setAuthReady(true);
       setAuthError("");
       if (!user) {
+        setVaultLocked(false);
+        setIdentitySetupRequired(false);
+        setVaultPassword("");
         setProfile(null);
         setSelectedUser(null);
         setSelectedGroup(null);
         setSelectedChannel(null);
         return;
       }
+      if (!isIdentityVaultUnlocked(user.uid)) {
+        setVaultLocked(true);
+        setIdentitySetupRequired(false);
+        setVaultPassword("");
+        return;
+      }
+      setVaultLocked(false);
+      if (user.identitySetupRequired || !(await hasStoredIdentity(user.uid))) {
+        setIdentitySetupRequired(true);
+        return;
+      }
+      setIdentitySetupRequired(false);
       try {
         // Migrates identities for sessions restored after an application update.
         // Login already performs this call; the service de-duplicates it.
@@ -129,7 +157,8 @@ function App() {
   // Keep the active browser's public bundles registered after backend restarts
   // or database resets. This also completes migration for already-open tabs.
   useEffect(() => {
-    if (!authUser?.uid || !authUser?.idToken) return undefined;
+    if (!authUser?.uid || !authUser?.idToken || authUser.vaultLocked || authUser.identitySetupRequired
+      || vaultLocked || identitySetupRequired) return undefined;
     let active = true;
     let lastForcedRegistration = Date.now();
     const register = (force = false) => ensureEncryptionIdentity(authUser, { force }).catch((error) => {
@@ -159,7 +188,7 @@ function App() {
       window.clearInterval(timer);
       document.removeEventListener("visibilitychange", onVisible);
     };
-  }, [authUser]);
+  }, [authUser, vaultLocked, identitySetupRequired]);
 
   // ── Presence ─────────────────────────────────────────────────────────────
   useEffect(() => {
@@ -381,10 +410,7 @@ function App() {
     setAuthError("");
     try {
       if (authMode === "register") {
-        const { available, normalizedPhone } = await checkPhoneAvailability(authForm.phoneNumber);
-        if (!available) throw new Error("This phone number is already linked to another account.");
-
-        await createUserWithEmailAndPassword(authForm.email, authForm.password, authForm.displayName.trim(), normalizedPhone);
+        await createUserWithEmailAndPassword(authForm.email, authForm.password, authForm.displayName.trim(), authForm.phoneNumber);
       } else {
         await signInWithEmailAndPassword(authForm.email, authForm.password);
       }
@@ -614,6 +640,80 @@ function App() {
     }
   };
 
+  const unlockVault = async (event) => {
+    event.preventDefault();
+    if (!authUser?.uid || !vaultPassword) return;
+    setVaultUnlocking(true);
+    setVaultUnlockError("");
+    try {
+      await unlockIdentityVault(authUser.uid, vaultPassword);
+      setVaultLocked(false);
+      setVaultPassword("");
+      if (await hasStoredIdentity(authUser.uid)) {
+        await finishIdentitySetup(authUser);
+        setIdentitySetupRequired(false);
+      } else {
+        setIdentitySetupRequired(true);
+      }
+    } catch (error) {
+      lockIdentityVault(authUser.uid);
+      setVaultUnlockError(error?.message || "Unable to unlock the local identity vault.");
+      setVaultPassword("");
+    } finally {
+      setVaultUnlocking(false);
+    }
+  };
+
+  const createDeviceIdentity = async () => {
+    if (!window.confirm('No private identity was found in this browser. Messages from a previous device may remain unreadable unless you restore its encrypted backup. Create a new device identity?')) return;
+    setVaultUnlocking(true);
+    setVaultUnlockError("");
+    try {
+      await finishIdentitySetup(authUser);
+      setIdentitySetupRequired(false);
+    } catch (error) {
+      setVaultUnlockError(error?.message || "Unable to create this device identity.");
+    } finally {
+      setVaultUnlocking(false);
+    }
+  };
+
+  const downloadVaultBackup = async () => {
+    try {
+      const backup = await exportIdentityVaultBackup(authUser.uid);
+      const blob = new Blob([backup], { type: "application/json" });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = `quantx-${authUser.uid}-encrypted-vault.json`;
+      link.click();
+      URL.revokeObjectURL(url);
+      setStatusText("Encrypted identity backup downloaded.");
+    } catch (error) {
+      setStatusText(error?.message || "Unable to export the encrypted identity backup.");
+    }
+  };
+
+  const restoreVaultBackup = async (event) => {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    if (!file || !authUser?.uid) return;
+    const backupPassword = window.prompt("Enter the password used when this encrypted identity backup was created:");
+    if (backupPassword === null) return;
+    try {
+      const backup = await file.text();
+      await importIdentityVaultBackup(authUser.uid, backup, backupPassword);
+      if (identitySetupRequired) {
+        await finishIdentitySetup(authUser);
+        setIdentitySetupRequired(false);
+      } else {
+        setStatusText("Encrypted identity backup merged with the current vault.");
+      }
+    } catch (error) {
+      setStatusText(error?.message || "Unable to restore the encrypted identity backup.");
+    }
+  };
+
   // ── Boot loader ───────────────────────────────────────────────────────────
   if (!authReady) {
     return (
@@ -635,6 +735,56 @@ function App() {
             {appTheme === "dark" ? "☀ Light" : "☾ Dark"}
           </button>
         </div>
+      </div>
+    );
+  }
+
+  if (authUser && vaultLocked) {
+    return (
+      <div className={`qx-boot app-theme-${appTheme}`}>
+        <form className="qx-boot-card" onSubmit={unlockVault}>
+          <div className="qx-boot-brand"><h1>QUANTX</h1></div>
+          <div className="qx-vault-lock-copy">
+            <h2>Unlock your private identity vault</h2>
+            <p>Your private keys are encrypted in this browser. Enter your account password or the password used for your imported backup.</p>
+          </div>
+          <label className="qx-vault-password-label" htmlFor="vault-password">Vault password</label>
+          <input
+            id="vault-password"
+            className="qx-vault-password"
+            type="password"
+            autoComplete="current-password"
+            value={vaultPassword}
+            onChange={(event) => setVaultPassword(event.target.value)}
+            required
+          />
+          {vaultUnlockError && <p className="qx-vault-error" role="alert">{vaultUnlockError}</p>}
+          <button type="submit" className="qx-btn qx-btn--primary" disabled={vaultUnlocking}>
+            {vaultUnlocking ? "Unlocking vault…" : "Unlock and continue"}
+          </button>
+          <button type="button" className="qx-vault-signout" onClick={logout}>Sign out</button>
+        </form>
+      </div>
+    );
+  }
+
+  if (authUser && identitySetupRequired) {
+    return (
+      <div className={`qx-boot app-theme-${appTheme}`}>
+        <section className="qx-boot-card qx-identity-setup-card">
+          <div className="qx-boot-brand"><h1>QUANTX</h1></div>
+          <div className="qx-vault-lock-copy">
+            <h2>Restore this device identity</h2>
+            <p>No private identity is stored in this browser. Import an encrypted backup to preserve the identity used for earlier messages, or explicitly create a new device identity.</p>
+          </div>
+          {vaultUnlockError && <p className="qx-vault-error" role="alert">{vaultUnlockError}</p>}
+          <label className="qx-vault-import-label" htmlFor="vault-backup-import">Choose encrypted identity backup</label>
+          <input id="vault-backup-import" type="file" accept="application/json,.json" hidden onChange={restoreVaultBackup} />
+          <button type="button" className="qx-btn qx-btn--primary" disabled={vaultUnlocking} onClick={createDeviceIdentity}>
+            {vaultUnlocking ? "Creating identity…" : "Create a new device identity"}
+          </button>
+          <button type="button" className="qx-vault-signout" onClick={logout}>Sign out</button>
+        </section>
       </div>
     );
   }
@@ -768,7 +918,7 @@ function App() {
               <div className="qx-profile-avatar-wrap">
                 <img
                   className="qx-profile-avatar"
-                  src={profile?.photoURL || `https://ui-avatars.com/api/?name=${encodeURIComponent(profile?.displayName || "User")}&background=4d7fff&color=fff&bold=true`}
+                  src={profile?.photoURL || "/avatar-default.svg"}
                   alt={profile?.displayName}
                 />
                 <label htmlFor="profile-photo" className="qx-avatar-edit" title="Change photo">
@@ -827,6 +977,14 @@ function App() {
               <input id="brand-logo" type="file" hidden accept="image/*" onChange={(e) => e.target.files?.[0] && updateBrandLogo(e.target.files[0])} />
             </div>
             <ProfileKeyInspector userId={authUser.uid} />
+            <section className="qx-vault-controls" aria-label="Private identity vault">
+              <h3>Private identity vault</h3>
+              <p>Keys are encrypted at rest and locked when you sign out or reload QuantX.</p>
+              <button type="button" className="qx-btn qx-btn--primary" onClick={downloadVaultBackup}>Download encrypted backup</button>
+              <label className="qx-vault-import-label" htmlFor="vault-backup-import">Import encrypted backup</label>
+              <input id="vault-backup-import" type="file" accept="application/json,.json" hidden onChange={restoreVaultBackup} />
+              <button type="button" className="qx-vault-signout" onClick={() => { lockIdentityVault(authUser.uid); setVaultLocked(true); setVaultPassword(""); setVaultUnlockError(""); setShowProfilePanel(false); }}>Lock vault</button>
+            </section>
             <button type="button" className="qx-logout-btn" onClick={logout}>
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" width="16" height="16"><path d="M9 21H5a2 2 0 01-2-2V5a2 2 0 012-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>
               Sign Out

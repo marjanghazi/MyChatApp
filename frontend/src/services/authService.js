@@ -1,20 +1,15 @@
 import { apiRequest } from "./apiClient";
 import { clearDecryptedAttachments } from "./mediaService";
-import { registerDeviceBundle } from "./e2eeService";
+import { hasStoredIdentity, lockIdentityVault, registerDeviceBundle, unlockIdentityVault } from "./e2eeService";
 import { beginPqcActivity } from "../crypto/pqcActivity.js";
 import { clearLocalWalkthrough } from "../crypto/localWalkthrough.js";
+import { clearAuthSession, readAuthSession, writeAuthSession } from "./sessionStore.js";
 
-const STORAGE_KEY = "pqc_auth_user";
 const listeners = new Set();
 const identityRegistrations = new Map();
 
 let currentUser = null;
-try {
-  const raw = localStorage.getItem(STORAGE_KEY);
-  if (raw) currentUser = JSON.parse(raw);
-} catch {
-  currentUser = null;
-}
+currentUser = readAuthSession();
 
 const emit = () => {
   listeners.forEach((listener) => listener(currentUser));
@@ -22,8 +17,7 @@ const emit = () => {
 
 const setUser = (user) => {
   currentUser = user;
-  if (user) localStorage.setItem(STORAGE_KEY, JSON.stringify(user));
-  else localStorage.removeItem(STORAGE_KEY);
+  writeAuthSession(user);
   emit();
 };
 
@@ -70,9 +64,11 @@ export const createUserWithEmailAndPassword = async (email, password, displayNam
   progress('auth', 'done', null, { durationMs: performance.now() - startedAt });
   let deviceId;
   try {
+    await unlockIdentityVault(user.uid, password);
     deviceId = await ensureEncryptionIdentity(user, { onProgress: progress });
     progress.complete();
   } catch (error) {
+    lockIdentityVault(user.uid);
     progress.fail();
     throw error;
   }
@@ -82,24 +78,38 @@ export const createUserWithEmailAndPassword = async (email, password, displayNam
 };
 
 export const signInWithEmailAndPassword = async (email, password) => {
-  const startedAt = performance.now();
   const { user } = await apiRequest("/api/auth/login", {
     method: "POST",
     body: JSON.stringify({ email, password }),
   });
-  const progress = beginPqcActivity('login', { user, startedAt });
-  progress('auth', 'done', null, { durationMs: performance.now() - startedAt });
-  let deviceId;
   try {
-    deviceId = await ensureEncryptionIdentity(user, { onProgress: progress });
-    progress.complete();
-  } catch (error) {
-    progress.fail();
-    throw error;
+    await unlockIdentityVault(user.uid, password);
+  } catch {
+    // Authentication succeeded, but a backup can use a separate vault
+    // password. Keep the authenticated session and ask for that password in
+    // the dedicated lock screen instead of regenerating keys or logging out.
+    const lockedUser = { ...user, vaultLocked: true };
+    setUser(lockedUser);
+    return { user: lockedUser };
   }
-  const withDev = { ...user, deviceId };
-  setUser(withDev);
-  return { user: withDev };
+  if (!await hasStoredIdentity(user.uid)) {
+    const setupUser = { ...user, identitySetupRequired: true };
+    setUser(setupUser);
+    return { user: setupUser };
+  }
+  const deviceId = await ensureEncryptionIdentity(user);
+  const withDevice = { ...user, deviceId };
+  setUser(withDevice);
+  return { user: withDevice };
+};
+
+export const finishIdentitySetup = async (user = currentUser) => {
+  if (!user?.uid || !user?.idToken) throw new Error("Not authenticated");
+  const deviceId = await ensureEncryptionIdentity(user);
+  const { identitySetupRequired: _setup, vaultLocked: _locked, ...session } = user;
+  const complete = { ...session, deviceId };
+  setUser(complete);
+  return complete;
 };
 
 export const updateProfile = async (user, patch) => {
@@ -118,7 +128,10 @@ export const updateProfile = async (user, patch) => {
 };
 
 export const signOut = async () => {
+  if (currentUser?.uid) lockIdentityVault(currentUser.uid);
   clearDecryptedAttachments();
   clearLocalWalkthrough();
-  setUser(null);
+  clearAuthSession();
+  currentUser = null;
+  emit();
 };

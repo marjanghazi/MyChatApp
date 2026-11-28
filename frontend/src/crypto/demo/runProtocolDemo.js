@@ -1,17 +1,7 @@
-import { createMessageEncryption } from '../protocol/messageEncryption.js';
-import { fromBase64 } from '../primitives/encoding.js';
-import { getSuite } from '../suites.js';
+import { createQuantxPqcSdk, createMemoryIdentityStore, getSuite, fromBase64 } from '@quantx/pqc-sdk';
 
 // An isolated relay and two browser stores exercise the same protocol used by chat.
 // Nothing from this demonstration is saved or sent to the application backend.
-function memoryStore() {
-  const entries = new Map();
-  return {
-    get: async (key) => entries.get(key),
-    set: async (key, value) => { entries.set(key, value); },
-  };
-}
-
 export async function runProtocolDemo({ plaintext, onStage = () => {} }) {
   const suiteId = 'pqc';
   const suite = getSuite(suiteId);
@@ -30,25 +20,25 @@ export async function runProtocolDemo({ plaintext, onStage = () => {} }) {
     if (!bundle) throw new Error('Demo public identity is missing');
     return bundle;
   };
-  const alice = createMessageEncryption({ store: memoryStore(), apiRequest: relay });
-  const bob = createMessageEncryption({ store: memoryStore(), apiRequest: relay });
+  const alice = createQuantxPqcSdk({ store: createMemoryIdentityStore(), apiRequest: relay });
+  const bob = createQuantxPqcSdk({ store: createMemoryIdentityStore(), apiRequest: relay });
   const started = performance.now();
   await onStage('identities');
-  await Promise.all([alice.register('demo-alice'), bob.register('demo-bob')]);
+  await Promise.all([alice.registerIdentity('demo-alice'), bob.registerIdentity('demo-bob')]);
   const identityMs = performance.now() - started;
 
   await onStage('encrypt');
   const encryptStarted = performance.now();
-  const envelope = await alice.encrypt({
-    threadId: 'local-demo', senderUid: 'demo-alice', recipientUid: 'demo-bob', plaintext, suiteId,
+  const envelope = await alice.encryptMessage({
+    threadId: 'local-demo', senderUserId: 'demo-alice', recipientUserId: 'demo-bob', plaintext,
   });
   const encryptMs = performance.now() - encryptStarted;
 
   await onStage('decrypt');
   const decryptStarted = performance.now();
-  const received = await bob.decrypt({
-    threadId: 'local-demo', payload: envelope, userId: 'demo-bob',
-    senderUid: 'demo-alice', recipientUid: 'demo-bob',
+  const received = await bob.decryptMessage({
+    threadId: 'local-demo', envelope, userId: 'demo-bob',
+    senderUserId: 'demo-alice', recipientUserId: 'demo-bob',
   });
   const decryptMs = performance.now() - decryptStarted;
   if (received !== plaintext) throw new Error('Demo message did not round trip');
@@ -60,9 +50,9 @@ export async function runProtocolDemo({ plaintext, onStage = () => {} }) {
   changed.ciphertext_b64 = btoa(String.fromCharCode(...bytes));
   let tamperRejected = false;
   try {
-    await bob.decrypt({
-      threadId: 'local-demo', payload: changed, userId: 'demo-bob',
-      senderUid: 'demo-alice', recipientUid: 'demo-bob',
+    await bob.decryptMessage({
+      threadId: 'local-demo', envelope: changed, userId: 'demo-bob',
+      senderUserId: 'demo-alice', recipientUserId: 'demo-bob',
     });
   } catch { tamperRejected = true; }
   if (!tamperRejected) throw new Error('Modified ciphertext was accepted');

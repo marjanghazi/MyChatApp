@@ -1,6 +1,7 @@
 // Demo telemetry contains stage labels, elapsed milliseconds, and byte counts.
 // Never publish key material, plaintext, ciphertext, tokens, or message IDs.
 import { apiRequest } from '../services/apiClient.js';
+import { readAuthSession } from '../services/sessionStore.js';
 
 const listeners = new Set();
 
@@ -72,8 +73,7 @@ export function beginPqcActivity(kind, { user: suppliedUser, startedAt = perform
   const id = crypto.randomUUID();
   let user = suppliedUser;
   if (!user) {
-    try { user = JSON.parse(localStorage.getItem('pqc_auth_user') || 'null'); }
-    catch { user = null; }
+    try { user = readAuthSession(); } catch { user = null; }
   }
   let sequence = 0;
   let recording = true;

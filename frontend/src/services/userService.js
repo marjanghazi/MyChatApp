@@ -1,11 +1,5 @@
 import { apiRequest } from "./apiClient";
 
-export const checkPhoneAvailability = async (phoneNumber) =>
-  apiRequest("/api/users/check-phone", {
-    method: "POST",
-    body: JSON.stringify({ phoneNumber }),
-  });
-
 export const upsertUserProfile = async (payload) =>
   apiRequest("/api/users/profile", {
     method: "POST",

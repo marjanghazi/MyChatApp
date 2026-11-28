@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+import hashlib
 import os
 from contextlib import contextmanager
+from pathlib import Path
 
 import psycopg2
 import psycopg2.extras
@@ -58,23 +60,62 @@ def get_conn():
 
 
 
-def _run_compat_migrations(conn) -> None:
-    migration_sql = [
-        "ALTER TABLE user_devices ADD COLUMN IF NOT EXISTS identity_sign_public_key_b64 TEXT",
-        "CREATE TABLE IF NOT EXISTS e2ee_replay_index (id UUID PRIMARY KEY DEFAULT uuid_generate_v4(), thread_id TEXT NOT NULL, recipient_user_id TEXT NOT NULL, sender_user_id TEXT NOT NULL, msg_counter BIGINT NOT NULL, consumed_at TIMESTAMPTZ DEFAULT now(), UNIQUE(thread_id, recipient_user_id, sender_user_id, msg_counter))",
-    ]
-    with conn.cursor() as cur:
-        for stmt in migration_sql:
-            cur.execute(stmt)
-
-def init_db() -> None:
-    with open(os.path.join(os.path.dirname(__file__), 'schema.sql'), 'r', encoding='utf-8') as schema_file:
-        schema = schema_file.read()
+def _apply_migrations() -> None:
+    app_dir = Path(__file__).resolve().parent
+    schema_path = app_dir / 'schema.sql'
+    migration_dir = app_dir.parent / 'migrations'
+    schema = schema_path.read_text(encoding='utf-8')
     with get_conn() as conn:
         with conn.cursor() as cur:
-            cur.execute(schema)
-        _run_compat_migrations(conn)
+            cur.execute('''CREATE TABLE IF NOT EXISTS schema_migrations (
+                version INTEGER PRIMARY KEY,
+                name TEXT NOT NULL,
+                checksum TEXT NOT NULL,
+                applied_at TIMESTAMPTZ NOT NULL DEFAULT now()
+            )''')
+            cur.execute('SELECT version,name,checksum FROM schema_migrations ORDER BY version')
+            rows = cur.fetchall()
+            applied = {row[0]: (row[1], row[2]) for row in rows}
+
+            # The checked-in schema is the version 1 bootstrap snapshot. Apply
+            # it once to an empty or previously unversioned database. Existing
+            # databases are not dropped or truncated; the schema is idempotent.
+            if not applied:
+                cur.execute(schema)
+                checksum = hashlib.sha256(schema.encode('utf-8')).hexdigest()
+                cur.execute(
+                    'INSERT INTO schema_migrations(version,name,checksum) VALUES (%s,%s,%s)',
+                    (1, 'baseline_schema', checksum),
+                )
+                applied[1] = ('baseline_schema', checksum)
+            elif 1 not in applied:
+                raise RuntimeError('Database migration history is missing baseline version 1')
+            elif applied[1] != ('baseline_schema', hashlib.sha256(schema.encode('utf-8')).hexdigest()):
+                raise RuntimeError('Database baseline schema checksum does not match this release')
+
+            expected_next = max(applied) + 1
+            for migration_path in sorted(migration_dir.glob('[0-9][0-9][0-9][0-9]_*.sql')):
+                version = int(migration_path.name[:4])
+                migration_sql = migration_path.read_text(encoding='utf-8')
+                checksum = hashlib.sha256(migration_sql.encode('utf-8')).hexdigest()
+                if version in applied:
+                    if applied[version] != (migration_path.stem, checksum):
+                        raise RuntimeError(f'Database migration {version} checksum or name does not match this release')
+                    continue
+                if version != expected_next:
+                    raise RuntimeError(f'Database migration sequence is missing version {expected_next}')
+                cur.execute(migration_sql)
+                cur.execute(
+                    'INSERT INTO schema_migrations(version,name,checksum) VALUES (%s,%s,%s)',
+                    (version, migration_path.stem, checksum),
+                )
+                applied[version] = (migration_path.stem, checksum)
+                expected_next += 1
         conn.commit()
+
+
+def init_db() -> None:
+    _apply_migrations()
 
 
 def _adapt_param(value):

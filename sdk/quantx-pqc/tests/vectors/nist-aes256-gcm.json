@@ -1,0 +1,24 @@
+{
+  "provenance": {
+    "source": "https://csrc.nist.gov/CSRC/media/Projects/Cryptographic-Algorithm-Validation-Program/documents/mac/gcmtestvectors.zip",
+    "archiveSha256": "f9fc479e134cde2980b3bb7cddbcb567b2cd96fd753835243ed067699f26a023",
+    "file": "gcmEncryptExtIV256.rsp",
+    "case": "Keylen=256, IVlen=96, PTlen=128, AADlen=0, Taglen=128; Count=0"
+  },
+  "vector": {
+    "Key": "31bdadd96698c204aa9ce1448ea94ae1fb4a9a0b3c9d773b51bb1822666b8f22",
+    "IV": "0d18e06c7c725ac9e362e1ce",
+    "PT": "2db5168e932556f8089a0622981d017d",
+    "AAD": "",
+    "CT": "fa4362189661d163fcd6a56d8bf0405a",
+    "Tag": "d636ac1bbedd5cc3ee727dc2ab4a9489",
+    "count": 0,
+    "parameters": {
+      "Keylen": 256,
+      "IVlen": 96,
+      "PTlen": 128,
+      "AADlen": 0,
+      "Taglen": 128
+    }
+  }
+}

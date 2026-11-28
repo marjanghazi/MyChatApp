@@ -28,6 +28,20 @@ class FrontendHostingTest(unittest.TestCase):
             _resolve_local_file('attachments/user/../../../outside/file.txt')
         self.assertEqual(error.exception.status_code, 403)
 
+    def test_application_responses_include_security_headers_and_csp(self):
+        from fastapi.testclient import TestClient
+        with patch('app.db.init_db'):
+            from app.main import app
+        response = TestClient(app).get('/api/health')
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.headers['x-content-type-options'], 'nosniff')
+        self.assertEqual(response.headers['x-frame-options'], 'DENY')
+        self.assertEqual(response.headers['referrer-policy'], 'strict-origin-when-cross-origin')
+        csp = response.headers['content-security-policy']
+        self.assertIn("script-src 'self'", csp)
+        self.assertIn("object-src 'none'", csp)
+        self.assertIn("frame-ancestors 'none'", csp)
+
 
 if __name__ == '__main__':
     unittest.main()
