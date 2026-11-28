@@ -1,4 +1,6 @@
 import { cpus, arch, platform, release } from 'node:os';
+import { resolve, sep } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { readFile, stat, writeFile, mkdir } from 'node:fs/promises';
 import { performance } from 'node:perf_hooks';
 import { webcrypto } from 'node:crypto';
@@ -10,7 +12,9 @@ import { ml_dsa65 } from '@noble/post-quantum/ml-dsa.js';
 import { createMemoryIdentityStore, createQuantxPqcSdk } from '../src/index.js';
 
 if (!globalThis.crypto) globalThis.crypto = webcrypto;
-const outputDirectory = new URL('../../../docs/benchmarks/', import.meta.url);
+const outputDirectory = process.env.QUANTX_BENCHMARK_DIR
+  ? pathToFileURL(resolve(process.env.QUANTX_BENCHMARK_DIR) + sep)
+  : new URL('../../../docs/benchmarks/', import.meta.url);
 await mkdir(outputDirectory, { recursive: true });
 const sdkPackage = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8'));
 const noblePq = JSON.parse(await readFile(new URL('../../../node_modules/@noble/post-quantum/package.json', import.meta.url), 'utf8'));
@@ -187,4 +191,5 @@ const csv = [columns.join(','), ...measurements.map((item) => columns.map((colum
 }).join(','))].join('\n') + '\n';
 await writeFile(new URL('quantx-sdk-benchmark.csv', outputDirectory), csv);
 console.log(JSON.stringify({ status: 'passed', metricCount: measurements.length, sdkTarballBytes: tarballBytes,
-  json: 'docs/benchmarks/quantx-sdk-benchmark.json', csv: 'docs/benchmarks/quantx-sdk-benchmark.csv' }, null, 2));
+  json: new URL('quantx-sdk-benchmark.json', outputDirectory).pathname,
+  csv: new URL('quantx-sdk-benchmark.csv', outputDirectory).pathname }, null, 2));

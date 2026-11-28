@@ -2,9 +2,9 @@
 
 ## Package location
 
-The standalone package lives in `sdk/quantx-pqc/` as the npm workspace `@quantx/pqc-sdk`. Its entry point is `src/index.js`; TypeScript consumers can use `src/index.d.ts`. `npm run pack:sdk` creates `sdk/artifacts/quantx-pqc-sdk-0.2.0.tgz`. The repository root workspaces include both the React application and SDK.
+The standalone package lives in `sdk/quantx-pqc/` as the npm workspace `@quantx/pqc-sdk`. Its entry point is `src/index.js`; TypeScript consumers can use `src/index.d.ts`. `npm run pack:sdk` creates the current `sdk/artifacts/quantx-pqc-sdk-0.2.1.tgz`. The recorded 0.2.0 experiment used its separately retained archive. The repository root workspaces include both the React application and SDK.
 
-The tarball includes package source and declarations, its README, tests and selected vector fixtures, three runnable Node examples, and a static reference page. It is local and unpublished. The SHA-256 digest is `0e0e5af5c39bee57f39f08005dbd08d2a33f42f9cb0cdad0873248c352f2e2d2`; `sdk/artifacts/SHA256SUMS.txt` records it beside the tarball. The application portal is served at `/developers` and runs the SDK in-browser with disposable memory identities.
+The tarball includes package source and declarations, its README, tests and selected vector fixtures, three runnable Node examples, and a static reference page. It is local and unpublished. The current SHA-256 digest is `1ac6500cdf8738abeb5a14dbfedb57681064653b3f160d6d44ce9f02cce5e1e1`; `sdk/artifacts/SHA256SUMS.txt` records it beside the tarball. The application portal is served at `/developers` and runs the SDK in-browser with disposable memory identities.
 
 ## QuantX Chat use
 
@@ -22,10 +22,10 @@ Build the tarball, then install it in a clean project:
 
 ```sh
 npm run pack:sdk
-mkdir /tmp/quantx-sdk-check
-cd /tmp/quantx-sdk-check
+mkdir ../quantx-sdk-check
+cd ../quantx-sdk-check
 npm init -y
-npm install /path/to/MyChatApp/sdk/artifacts/quantx-pqc-sdk-0.2.0.tgz
+npm install ../MyChatApp/sdk/artifacts/quantx-pqc-sdk-0.2.1.tgz
 ```
 
 Run the examples with `node node_modules/@quantx/pqc-sdk/examples/node-roundtrip.mjs`, `encrypted-document.mjs`, and `synthetic-enterprise-record.mjs` under the package's `examples/` directory. They create isolated identities and a mock public-bundle registry. Applications should replace that registry with an authenticated API and use browser IndexedDB or a properly protected custom adapter for persistent keys.

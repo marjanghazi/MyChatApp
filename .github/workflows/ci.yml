@@ -32,12 +32,49 @@ jobs:
       - uses: actions/setup-python@v7
         with:
           python-version: '3.14'
-      - name: Install backend requirements
-        run: python -m pip install -r py_backend/requirements.txt
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+          cache: npm
+      - name: Install backend test requirements
+        run: python -m pip install -r py_backend/requirements-dev.txt
+      - name: Build the production frontend used by the hosting tests
+        run: |
+          npm ci
+          npm run build --workspace frontend
       - name: Compile backend and tests
         run: python -m compileall -q py_backend/app py_backend/tests
       - name: Run unit and PostgreSQL integration tests
         run: python -m unittest discover -s py_backend/tests -v
+      - name: Install browser and matching driver
+        id: chrome
+        uses: browser-actions/setup-chrome@v2
+        with:
+          install-chromedriver: true
+      - name: Run two-profile encrypted messaging browser test
+        env:
+          QUANTX_CHROMIUM: ${{ steps.chrome.outputs.chrome-path }}
+          QUANTX_CHROMEDRIVER: ${{ steps.chrome.outputs.chromedriver-path }}
+          QUANTX_EVIDENCE_DIR: ${{ runner.temp }}/quantx-browser-evidence
+          QUANTX_BENCHMARK_DIR: ${{ runner.temp }}/quantx-browser-benchmarks
+          DATABASE_URL: postgresql://quantx_ci:ci-only-test-password@127.0.0.1:5432/quantx_ci_test
+          JWT_SECRET: ci-only-ephemeral-jwt-secret-at-least-32-characters
+          ADMIN_EMAIL: quantx-ci-admin@example.invalid
+          ADMIN_PASSWORD: ci-only-ephemeral-admin-password
+          CORS_ORIGINS: http://127.0.0.1:4001
+          LOCAL_MEDIA_ROOT: ${{ runner.temp }}/quantx-media
+          RATE_LIMIT_BACKEND: postgres
+          QUANTX_BASE_URL: http://127.0.0.1:4001
+        run: python scripts/run_ci_browser_e2e.py
+      - name: Upload browser test evidence
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: quantx-browser-e2e
+          path: |
+            ${{ runner.temp }}/quantx-browser-evidence/
+            ${{ runner.temp }}/quantx-browser-benchmarks/
+          if-no-files-found: ignore
 
   node-sdk-and-frontend:
     runs-on: ubuntu-latest
@@ -58,11 +95,12 @@ jobs:
       - name: Pack SDK without publishing
         run: |
           npm run pack:sdk
-          sha256sum sdk/artifacts/quantx-pqc-sdk-0.2.0.tgz > sdk/artifacts/SHA256SUMS.txt
+          sha256sum -c sdk/artifacts/SHA256SUMS.txt
+          cmp sdk/artifacts/quantx-pqc-sdk-0.2.1.tgz frontend/public/downloads/quantx-pqc-sdk-0.2.1.tgz
       - name: Upload SDK release artifact
         uses: actions/upload-artifact@v7
         with:
-          name: quantx-pqc-sdk-0.2.0
+          name: quantx-pqc-sdk-0.2.1
           path: |
-            sdk/artifacts/quantx-pqc-sdk-0.2.0.tgz
+            sdk/artifacts/quantx-pqc-sdk-0.2.1.tgz
             sdk/artifacts/SHA256SUMS.txt

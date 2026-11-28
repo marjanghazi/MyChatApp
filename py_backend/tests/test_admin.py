@@ -33,7 +33,10 @@ class AdminRoutesTest(unittest.TestCase):
         self.assertEqual(limiter.call_args.args[0], 'admin-login:unknown')
         self.assertEqual(limiter.call_args.kwargs['limit'], 10)
         self.assertIn('admin_login', write_event.call_args.args[0])
-        self.assertEqual(admin.authenticated_admin(f"Bearer {session['token']}"), 'admin@gmail.com')
+        with patch.object(admin, 'enforce_rate_limit') as admin_limiter:
+            self.assertEqual(admin.authenticated_admin(f"Bearer {session['token']}"), 'admin@gmail.com')
+        self.assertEqual(admin_limiter.call_args.args[0], 'admin-api:admin@gmail.com:unknown')
+        self.assertEqual(admin_limiter.call_args.kwargs['limit'], 240)
         row = {
             'uid': 'user-1', 'email': 'user@example.com', 'display_name': 'User One',
             'phone_number': '123', 'contacts': ['456'], 'password_hash': 'private',
@@ -52,9 +55,28 @@ class AdminRoutesTest(unittest.TestCase):
 
     def test_regular_user_token_cannot_list_users(self):
         regular_token = JwtService(ADMIN_ENV['JWT_SECRET']).issue_access_token(user_id='user-1', device_id='device-1')
-        with self.assertRaises(HTTPException) as error:
+        with patch.object(admin, 'enforce_rate_limit') as limiter, self.assertRaises(HTTPException) as error:
             admin.authenticated_admin(f'Bearer {regular_token}')
         self.assertEqual(error.exception.status_code, 401)
+        limiter.assert_not_called()
+
+    def test_admin_api_rejects_shared_limit_exhaustion(self):
+        token = JwtService(ADMIN_ENV['JWT_SECRET']).issue_admin_token(email=ADMIN_ENV['ADMIN_EMAIL'])
+        with patch.object(admin, 'enforce_rate_limit', side_effect=HTTPException(status_code=429)):
+            with self.assertRaises(HTTPException) as error:
+                admin.authenticated_admin(f'Bearer {token}')
+        self.assertEqual(error.exception.status_code, 429)
+
+    def test_admin_http_route_stops_before_database_query_when_limited(self):
+        from fastapi.testclient import TestClient
+        with patch('app.db.init_db'):
+            from app.main import app
+        token = JwtService(ADMIN_ENV['JWT_SECRET']).issue_admin_token(email=ADMIN_ENV['ADMIN_EMAIL'])
+        with patch.object(admin, 'enforce_rate_limit', side_effect=HTTPException(status_code=429)), \
+                patch.object(admin, 'q') as query:
+            response = TestClient(app).get('/api/admin/users', headers={'Authorization': f'Bearer {token}'})
+        self.assertEqual(response.status_code, 429)
+        query.assert_not_called()
 
     def test_missing_token_and_wrong_password_are_rejected(self):
         with self.assertRaises(HTTPException) as missing:

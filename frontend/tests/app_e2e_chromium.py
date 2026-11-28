@@ -36,6 +36,7 @@ DATABASE_URL = os.environ['QUANTX_TEST_DATABASE_URL']
 CHROMIUM = os.getenv('QUANTX_CHROMIUM', '/usr/bin/chromium')
 CHROMEDRIVER = os.getenv('QUANTX_CHROMEDRIVER', '/usr/bin/chromedriver')
 EVIDENCE_DIR = Path(os.getenv('QUANTX_EVIDENCE_DIR', str(ROOT / 'docs' / 'evidence')))
+BENCHMARK_DIR = Path(os.getenv('QUANTX_BENCHMARK_DIR', str(ROOT / 'docs' / 'benchmarks')))
 PASSWORD = 'temporary-test-password'
 TIMEOUT = 90
 
@@ -425,7 +426,7 @@ def main() -> None:
                 'samplesMs': ordered,
             }
 
-        benchmark_dir = EVIDENCE_DIR.parent / 'benchmarks'
+        benchmark_dir = BENCHMARK_DIR
         benchmark_dir.mkdir(parents=True, exist_ok=True)
         browser_benchmark = {
             'schemaVersion': 1,

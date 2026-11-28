@@ -60,6 +60,29 @@ class AuthorizationTests(unittest.TestCase):
                 authenticated_user(f'Bearer {expired}')
             self.assertEqual(error.exception.status_code, 401)
 
+    def test_bearer_auth_requires_signed_session_claims_and_device(self):
+        import jwt
+        from datetime import datetime, timedelta, timezone
+
+        secret = 'authorization-test-secret-that-is-long-enough'
+        now = datetime.now(timezone.utc)
+        valid = {
+            'sub': 'alice', 'did': 'browser-device', 'scope': 'chat:access',
+            'iat': int(now.timestamp()), 'exp': int((now + timedelta(minutes=5)).timestamp()),
+        }
+        with patch.dict(os.environ, {'JWT_SECRET': secret}):
+            self.assertEqual(authenticated_user('Bearer ' + jwt.encode(valid, secret, algorithm='HS256')), 'alice')
+            for omitted in ('sub', 'did', 'iat', 'exp', 'scope'):
+                with self.subTest(omitted=omitted):
+                    token = jwt.encode({key: value for key, value in valid.items() if key != omitted}, secret, algorithm='HS256')
+                    with self.assertRaises(HTTPException) as error:
+                        authenticated_user('Bearer ' + token)
+                    self.assertEqual(error.exception.status_code, 401)
+            unsigned = jwt.encode(valid, key='', algorithm='none')
+            with self.assertRaises(HTTPException) as error:
+                authenticated_user('Bearer ' + unsigned)
+            self.assertEqual(error.exception.status_code, 401)
+
     def test_direct_message_operations_reject_spoofed_identity_and_other_authors(self):
         with self.assertRaises(HTTPException) as spoof:
             chat.send({'threadType': 'direct', 'threadId': 'alice_bob', 'actorUid': 'bob'}, 'alice')

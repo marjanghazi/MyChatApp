@@ -1,6 +1,0 @@
-metric,sample_count,payload_bytes,elapsed_ms,direction
-message_delivery,2,75,2008.479997,a_to_b
-message_delivery,2,56,1224.198443,b_to_a
-vault_unlock,3,,654.723587,
-vault_unlock,3,,329.671926,
-vault_unlock,3,,335.542186,

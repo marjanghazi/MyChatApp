@@ -31,3 +31,32 @@ __pycache__/
 *.py[cod]
 .pytest_cache/
 py_backend/local_media/
+
+# Python tooling and local databases
+.mypy_cache/
+.ruff_cache/
+.tox/
+.nox/
+.coverage*
+htmlcov/
+*.db
+*.sqlite*
+*.sql.gz
+*.dump
+
+# Local runtime and temporary browser data
+*.log
+tmp/
+temp/
+*.tmp
+*.swp
+chromium-profile*/
+chrome-profile*/
+py_backend/test_media/
+
+# Generated archives (explicitly tracked release archives remain tracked)
+*.zip
+*.tar.gz
+*.tgz
+!sdk/artifacts/quantx-pqc-sdk-*.tgz
+!frontend/public/downloads/quantx-pqc-sdk-*.tgz

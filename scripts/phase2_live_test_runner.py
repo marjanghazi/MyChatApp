@@ -9,6 +9,7 @@ connects to an existing database.
 from __future__ import annotations
 
 import os
+import http.client
 import secrets
 import shutil
 import socket
@@ -16,8 +17,7 @@ import subprocess
 import sys
 import tempfile
 import time
-import urllib.error
-import urllib.request
+from contextlib import closing
 from pathlib import Path
 
 
@@ -110,18 +110,22 @@ def main() -> int:
                     safe_tail.append(line)
                 raise RuntimeError('FastAPI exited before becoming healthy. Safe log tail:\n' + '\n'.join(safe_tail))
             try:
-                with urllib.request.urlopen(f'{base_url}/api/health/db', timeout=2) as response:
+                with closing(http.client.HTTPConnection('127.0.0.1', app_port, timeout=2)) as connection:
+                    connection.request('GET', '/api/health/db')
+                    response = connection.getresponse()
                     if response.status == 200:
                         break
-            except (urllib.error.URLError, TimeoutError):
-                time.sleep(0.25)
+            except (OSError, http.client.HTTPException):
+                pass
+            time.sleep(0.25)
         else:
             raise RuntimeError('FastAPI did not become healthy with the isolated PostgreSQL database')
 
         browser_env = os.environ.copy()
         browser_env['QUANTX_TEST_DATABASE_URL'] = database_url
         browser_env['QUANTX_BASE_URL'] = base_url
-        browser_env['QUANTX_EVIDENCE_DIR'] = str(ROOT / 'docs' / 'evidence')
+        browser_env['QUANTX_EVIDENCE_DIR'] = str(temp_root / 'screenshots')
+        browser_env['QUANTX_BENCHMARK_DIR'] = str(temp_root / 'benchmarks')
         run(['/usr/bin/python3', 'frontend/tests/app_e2e_chromium.py'], env=browser_env, timeout=900)
         print('Live PostgreSQL and two-context browser integration run completed.')
         return 0

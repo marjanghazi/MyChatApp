@@ -4,7 +4,7 @@ Run application commands from the repository root. The evidence directory is a h
 
 ## Local application setup
 
-Prerequisites: Node.js 20.19+ and npm, Python 3.10+ with `venv`, PostgreSQL with `uuid-ossp`, and a modern browser with Web Crypto and IndexedDB.
+Prerequisites: Node.js 20.19+ and npm, Python 3.11+ with `venv`, PostgreSQL with `uuid-ossp`, and a modern browser with Web Crypto and IndexedDB.
 
 ```sh
 npm ci
@@ -30,7 +30,7 @@ In a second terminal from the repository root:
 npm run frontend
 ```
 
-Open `http://localhost:3000`. The backend is at `http://localhost:4000`; migrations 1–4 apply on startup. The built React app is served by the backend when using the production/static app flow. See [deployment setup](references/DEPLOYMENT.md) and the repository [README](../README.md).
+Open `http://localhost:3000`. The backend is at `http://localhost:4000`; migrations 1–4 apply on startup. The built React app is served by the backend when using the production/static app flow. See [installation](../docs/INSTALLATION.md) and [deployment setup](../docs/DEPLOYMENT.md) and the repository [README](../README.md).
 
 ## Reproduce the recorded checks
 
@@ -45,7 +45,7 @@ npm run test:browser-sdk
 /usr/bin/python3 scripts/phase2_live_test_runner.py
 ```
 
-The live runner creates and removes its own temporary PostgreSQL cluster under `/tmp` and uses two isolated Chromium profiles; it does not need the project's `.env` or touch the configured/default database. It requires the documented PostgreSQL 18 binaries, system Chromium/chromedriver, Selenium, and system Python PostgreSQL bindings. A prior complete run passed 39 backend tests and the real two-profile flow; this packaging pass reuses that evidence instead of rerunning it.
+The live runner creates and removes its own temporary PostgreSQL cluster under `/tmp` and uses two isolated Chromium profiles; it does not need the project's `.env` or touch the configured/default database. It requires the documented PostgreSQL 18 binaries, system Chromium/chromedriver, Selenium, and system Python PostgreSQL bindings. The current isolated run passed 42 backend tests and the real two-profile flow; its temporary outputs did not replace the frozen 0.2.0 evidence.
 
 ## SDK package verification and examples
 
@@ -55,31 +55,27 @@ Verify the delivered archive from the repository root:
 sha256sum -c sdk/artifacts/SHA256SUMS.txt
 ```
 
-When verifying the consolidated evidence copy instead, run from `FYP_EVIDENCE/sdk/`:
+The current portal serves `/downloads/quantx-pqc-sdk-0.2.1.tgz`; 0.2.0 remains available for recorded-experiment reproduction. The browser smoke check is `npm run test:browser-sdk`. To install in a clean Node project, use the canonical archive from the repository root:
 
 ```sh
-sha256sum -c SHA256SUMS.txt
-```
-
-The portal serves `/downloads/quantx-pqc-sdk-0.2.0.tgz`; the browser smoke check is `npm run test:browser-sdk`. To install in a clean Node project, use the supplied archive path:
-
-```sh
-mkdir -p /tmp/quantx-sdk-independent
-cd /tmp/quantx-sdk-independent
+SDK_ARCHIVE="$(pwd)/sdk/artifacts/quantx-pqc-sdk-0.2.1.tgz"
+SDK_TEST_DIR="$(mktemp -d)"
+cd "$SDK_TEST_DIR"
 npm init -y
-npm install /path/to/MyChatApp/FYP_EVIDENCE/sdk/quantx-pqc-sdk-0.2.0.tgz
+npm install "$SDK_ARCHIVE"
 node node_modules/@quantx/pqc-sdk/examples/node-roundtrip.mjs
 node node_modules/@quantx/pqc-sdk/examples/encrypted-document.mjs
 node node_modules/@quantx/pqc-sdk/examples/synthetic-enterprise-record.mjs
 ```
 
-The independent install, three examples, and package tests already passed using local offline dependency archives. Initial dependency installation for a new checkout requires the package sources/cache available to npm and pip.
+The independent 0.2.1 install, three examples, and both README snippets passed; the final reinstall used cached dependencies. Initial dependency installation for a new checkout requires the package sources/cache available to npm and pip.
 
 ## Rebuild benchmark artifacts
 
 ```sh
-npm run benchmark --workspace @quantx/pqc-sdk
-python3 scripts/plot_sdk_benchmarks.py
+QUANTX_BENCHMARK_DIR=/tmp/quantx-benchmark npm run benchmark --workspace @quantx/pqc-sdk
+QUANTX_SDK_BENCHMARK_FIGURE=/tmp/quantx-sdk-figure.png python3 scripts/plot_sdk_benchmarks.py
+QUANTX_BROWSER_BENCHMARK_FIGURE=/tmp/quantx-browser-figure.png python3 scripts/plot_live_browser_benchmark.py
 ```
 
-The real-browser data is recorded by `scripts/phase2_live_test_runner.py`; do not overwrite it with synthetic measurements. Benchmark sample counts and methods are described in [testing results](references/TESTING.md).
+The real-browser data is recorded by `scripts/phase2_live_test_runner.py`; do not overwrite it with synthetic measurements. Benchmark sample counts and methods are described in [testing results](../docs/TESTING.md).

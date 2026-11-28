@@ -5,7 +5,7 @@ import re
 import secrets
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
-from jose import JWTError
+from jwt import InvalidTokenError as JWTError
 from pydantic import BaseModel, ConfigDict
 from psycopg2.errors import UniqueViolation
 
@@ -46,7 +46,7 @@ def _settings() -> tuple[str, str, JwtService]:
     return email, password, JwtService(secret=secret, ttl_minutes=ttl)
 
 
-def authenticated_admin(authorization: str = Header(default='')) -> str:
+def authenticated_admin(authorization: str = Header(default=''), request: Request = None) -> str:
     email, _, jwt_service = _settings()
     if not authorization.startswith('Bearer '):
         raise HTTPException(status_code=401, detail='Admin sign in required')
@@ -56,6 +56,9 @@ def authenticated_admin(authorization: str = Header(default='')) -> str:
             raise JWTError('Invalid admin token')
     except JWTError as exc:
         raise HTTPException(status_code=401, detail='Admin session expired. Sign in again.') from exc
+    client_ip = request.client.host if request and request.client else 'unknown'
+    enforce_rate_limit(f'admin-api:{email}:{client_ip}', limit=240, window_seconds=60,
+                       detail='Too many admin requests. Try again later.')
     return email
 
 

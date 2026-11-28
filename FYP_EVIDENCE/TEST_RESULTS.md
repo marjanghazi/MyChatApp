@@ -46,3 +46,7 @@ The recipient decrypted the authenticated PDF locally and matched it byte-for-by
 - `npm run test:crypto --workspace frontend`, `npm run test:ui-security --workspace frontend`, Python compilation, and `git diff --check` passed.
 
 The original verbose unittest stdout was not separately archived; this file records the captured summary and the referenced screenshots, benchmark data, independent-install transcript, and test documentation. No test output here is fabricated as a raw log.
+
+## Current stabilization addendum — 2026-11-28
+
+After the SDK 0.2.1 documentation/package update and Python dependency remediation, a fresh isolated PostgreSQL run passed **42 backend tests** and the same genuine two-profile Chromium workflow, including encrypted PDF integrity, vault recovery, replay/signature rejection, and ciphertext-at-rest. SDK/frontend tests, a new production build, and independent 0.2.1 tarball installation with all packaged examples and README snippets also passed. Current scan findings are in [SCAN_RESULTS.md](SCAN_RESULTS.md). Earlier 0.2.0 benchmarks and screenshots above remain frozen historical evidence; the new browser run wrote temporary outputs and did not overwrite them. Hosted CI remains unverified.

@@ -1,6 +1,6 @@
 {
   "name": "@quantx/pqc-sdk",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Standards-based post-quantum message and attachment cryptography for QuantX prototypes",
   "type": "module",
   "main": "./src/index.js",
@@ -12,7 +12,15 @@
     },
     "./package.json": "./package.json"
   },
-  "files": ["src", "README.md", "CHANGELOG.md", "examples", "portal", "tests", "benchmarks"],
+  "files": [
+    "src",
+    "README.md",
+    "CHANGELOG.md",
+    "examples",
+    "portal",
+    "tests",
+    "benchmarks"
+  ],
   "sideEffects": false,
   "engines": {
     "node": ">=20.19"

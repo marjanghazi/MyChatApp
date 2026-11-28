@@ -214,7 +214,7 @@ FastAPI also serves `/api/health`, `/api/health/db`, and the built React site fr
 | Browser platform | `fetch`, `localStorage`, `sessionStorage`, IndexedDB, `setInterval`, `crypto.getRandomValues`, Web Crypto `crypto.subtle`, `getUserMedia`, `RTCPeerConnection` | API transport, sessions, local identity store, polling, AES/HKDF, calls |
 | `@noble/post-quantum` | ML-KEM-768 and ML-DSA-65 implementations | The SDK provider [`postQuantum.js`](../sdk/quantx-pqc/src/providers/postQuantum.js) wraps keygen, encapsulation, signing, verification |
 | FastAPI / Pydantic | HTTP routing, dependency injection, request models and validation | Routers and [`e2ee.py`](../py_backend/app/schemas/e2ee.py) |
-| `psycopg2`, `passlib`, `python-jose` | PostgreSQL driver/pool, Argon2 hashing, JWT encode/decode | [`db.py`](../py_backend/app/db.py), [`passwords.py`](../py_backend/app/security/passwords.py), [`jwt_service.py`](../py_backend/app/security/jwt_service.py) |
+| `psycopg2`, `passlib`, `PyJWT` | PostgreSQL driver/pool, Argon2 hashing, JWT encode/decode | [`db.py`](../py_backend/app/db.py), [`passwords.py`](../py_backend/app/security/passwords.py), [`jwt_service.py`](../py_backend/app/security/jwt_service.py) |
 | PostgreSQL | `now()`, `uuid_generate_v4()`, JSONB operators, `jsonb_set`, `array_append`, unique indexes | SQL in schema and route files |
 | **Project-written** | `apiRequest`, `phone_variants`, `q`, `authenticated_user`, `conversationIdFor`, `sendChatMessage`, `fetchThreadMessages`, `createQuantxPqcSdk`, `beginPqcActivity`, `startCall`, `deleteForMe` | Application glue and SDK protocol rules implemented in this repository |
 
@@ -244,13 +244,13 @@ For example, `crypto.subtle.encrypt` is a browser API, while the SDK [`seal`](..
 
 ## Current limitations and unverified behavior
 
-- **Live verification:** 39 backend tests passed on an isolated PostgreSQL cluster, and two Chromium profiles passed direct-message send/receive, encrypted attachment retrieval, reload/history, vault unlock, replay/signature rejection, and CSP checks. This does not verify browser call negotiation or a full group/channel workflow. See [`TESTING.md`](TESTING.md).
+- **Live verification:** 42 backend tests passed on an isolated PostgreSQL cluster, and two Chromium profiles passed direct-message send/receive, encrypted attachment retrieval, reload/history, vault unlock, replay/signature rejection, and CSP checks. This does not verify browser call negotiation or a full group/channel workflow. See [`TESTING.md`](TESTING.md).
 - **Deletion is not physical erasure:** delete-for-everyone clears the stored message body, while caller-only deletion and clear use per-user hidden state. Backups and external logs are outside that behavior.
 - **One public PQC device per account:** `crypto_public_identities` uses `(user_id, suite_id)` as its primary key, so a new device replaces the registered bundle. Existing envelopes remain tied to the old device's private key.
 - **Key lifecycle:** IndexedDB identity bytes are protected by the password-unlocked vault, and encrypted backup/import is available. There is no server-side session revocation, key rotation/revocation, or multi-device synchronization. JWTs use sessionStorage but remain accessible to same-origin scripts while a tab is open.
 - **Not end-to-end encrypted:** group/channel posts and attachments, signaling, call logs, and WebRTC media are outside the direct-message protocol.
 - **Community UI compatibility:** live PostgreSQL checks cover group role/removal and membership-bound media. A complete browser group/channel workflow has not been run; the UI states these messages are not end-to-end encrypted.
-- **Operational gaps:** shared PostgreSQL counters are covered by concurrent-thread live tests, but no separately deployed worker-process cluster has been exercised. A GitHub Actions workflow now checks the Python/PostgreSQL suite, Node SDK and UI policy, frontend build, and SDK artifact; its hosted run is pending and it omits the full Chromium application E2E and security scans. There is no tested production proxy/TLS deployment or independent security audit.
+- **Operational gaps:** shared PostgreSQL counters are covered by concurrent-thread live tests, but no separately deployed worker-process cluster has been exercised. A GitHub Actions workflow now checks the Python/PostgreSQL suite, Node SDK and UI policy, frontend build, and SDK artifact; its hosted run is pending and the revised workflow includes full Chromium application E2E but still omits security scans. There is no tested production proxy/TLS deployment or independent security audit.
 
 See the [endpoint matrix](ENDPOINT_AUTHORIZATION.md), [security remediation record](SECURITY_REMEDIATION.md), and [migration notes](MIGRATION.md) for implemented policy and remaining work.
 

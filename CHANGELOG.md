@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.1 — 2026-11-28
+
+- Fixed Python CI development dependencies and built frontend availability; configured two-profile browser application E2E against the disposable PostgreSQL service.
+- Consolidated copied source, reference documentation, screenshots, and benchmark data into canonical locations with an evidence manifest.
+- Refreshed repository and independent SDK documentation. The SDK 0.2.1 package changes documentation and removes an unused commented provider; the active protocol is unchanged.
+
 ## 0.2.0 — 2026-11-28
 
 - Stabilized authentication, route-level authorization, constrained media access, call-session validation, and privacy-minimized administration; added explicit route policy tests.

@@ -40,7 +40,7 @@ This record covers the current working tree and tests actually run. It is not a 
 
 - **Severity / component:** Critical · FastAPI message normalization and frontend SDK integration.
 - **Correction / files:** Preserved the server-owned `thread_id` as `threadId`; the client needs it to validate authenticated envelope context. Corrected the attachment UI to call actual SDK attachment exports. See `py_backend/app/routes/chat.py`, `frontend/src/services/mediaService.js`, and `frontend/src/services/e2eeService.js`.
-- **Test evidence / actual result:** Two real Chromium profiles exchange signed Unicode/emoji messages, reload and decrypt history, transfer/decrypt a PDF, reject duplicate replay with HTTP 409, and reject a modified signature. Signature, recipient, context, and AEAD validation remain enabled. Screenshots: [sender](evidence/two-user-browser-a.png), [recipient](evidence/two-user-browser-b.png).
+- **Test evidence / actual result:** Two real Chromium profiles exchange signed Unicode/emoji messages, reload and decrypt history, transfer/decrypt a PDF, reject duplicate replay with HTTP 409, and reject a modified signature. Signature, recipient, context, and AEAD validation remain enabled. Screenshots: [sender](../FYP_EVIDENCE/screenshots/two-user-browser-a.png), [recipient](../FYP_EVIDENCE/screenshots/two-user-browser-b.png).
 - **Status:** Verified fixed.
 - **Remaining limitation:** This verifies the tested direct-message flow; it does not prove the protocol independently audited or establish group/call encryption.
 
@@ -55,10 +55,10 @@ This record covers the current working tree and tests actually run. It is not a 
 ### QX-SEC-07 — Registration enumeration and request abuse
 
 - **Severity / component:** High · FastAPI authentication and request throttles.
-- **Correction / files:** Added configurable process-local or shared PostgreSQL atomic fixed-window counters. Registration, login, admin login, messages, call signals, and media operations use them. Public phone availability lookup was removed, duplicate-registration conflicts are generalized, and template admin credentials are rejected. See `py_backend/app/security/rate_limit.py`, route modules, migration 4, and `py_backend/.env.example`.
-- **Test evidence / actual result:** The live PostgreSQL concurrency regression sent 12 simultaneous attempts through the shared counter; exactly five were admitted under a limit of five and seven returned HTTP 429. Auth and phone-contact regressions also pass.
+- **Correction / files:** Added configurable process-local or shared PostgreSQL atomic fixed-window counters. Registration, login, admin login, authenticated admin API calls, messages, call signals, and media operations use them. Public phone availability lookup was removed, duplicate-registration conflicts are generalized, and template admin credentials are rejected. See `py_backend/app/security/rate_limit.py`, route modules, migration 4, and `py_backend/.env.example`.
+- **Test evidence / actual result:** The live PostgreSQL concurrency regression sent 12 simultaneous attempts through the shared counter; exactly five were admitted under a limit of five and seven returned HTTP 429. Admin API limiter regressions, auth, and phone-contact tests pass.
 - **Status:** Partially fixed.
-- **Remaining limitation:** Some registration conflicts can still reveal account existence; no email verification workflow exists. Read-only admin APIs do not have dedicated limits. The live test uses concurrent threads and a shared PostgreSQL pool, not a separately deployed multi-process cluster.
+- **Remaining limitation:** Some registration conflicts can still reveal account existence; no email verification workflow exists. The live rate-limit test uses concurrent threads sharing PostgreSQL, not a separately deployed multi-process cluster.
 
 ### QX-SEC-08 — Fabricated refresh token
 
@@ -119,18 +119,18 @@ This record covers the current working tree and tests actually run. It is not a 
 ### QX-SEC-15 — Distributed rate limiting
 
 - **Severity / component:** High · Auth, media, messages, calls, and admin routes.
-- **Correction / files:** Added process-local development mode and an atomic PostgreSQL shared fixed-window backend in `py_backend/app/security/rate_limit.py`. PostgreSQL stores SHA-256 bucket identifiers rather than raw account/IP rate keys. Production requires the PostgreSQL backend and returns HTTP 503 on store failure instead of falling back. Limits cover auth, admin sign-in, message send, call signals, and media.
+- **Correction / files:** Added process-local development mode and an atomic PostgreSQL shared fixed-window backend in `py_backend/app/security/rate_limit.py`. PostgreSQL stores SHA-256 bucket identifiers rather than raw account/IP rate keys. Production requires the PostgreSQL backend and returns HTTP 503 on store failure instead of falling back. Limits cover auth, admin sign-in, authenticated admin API calls, message send, call signals, and media.
 - **Test evidence / actual result:** Migration 4 and idempotence pass. A 12-thread live PostgreSQL regression admitted exactly five requests at limit five and returned 429 for the other seven.
 - **Status:** Partially fixed.
-- **Remaining limitation:** Separate worker processes/hosts were not launched in the test; they share the same atomic PostgreSQL table by design. Read-only admin endpoints have no dedicated limit, and proxy/client-IP trust configuration still requires deployment review.
+- **Remaining limitation:** Separate worker processes/hosts were not launched in the test; they share the same atomic PostgreSQL table by design. Admin API requests now share a 240-per-minute limit, but proxy/client-IP trust configuration still requires deployment review.
 
 ### QX-SEC-16 — Dependency and static security analysis
 
 - **Severity / component:** High · Python/Node dependencies and repository secret hygiene.
-- **Correction / files:** Kept dependencies pinned and recorded the available offline npm audit result in `docs/TESTING.md`.
-- **Test evidence / actual result:** Cached/offline `npm audit` reported zero known advisories. A fresh `npm audit --json` was attempted on 2026-11-28 but could not reach `registry.npmjs.org` (`EAI_AGAIN` DNS failure); advisory metadata was not refreshed. `pip-audit`, Bandit, Semgrep, Gitleaks, Trivy, and OSV-Scanner are not installed in the environment.
+- **Correction / files:** Updated safe npm transitive dependencies, upgraded vulnerable Python packages, replaced `python-jose` with PyJWT, removed unused Python cryptography dependencies, and ran fresh npm, pip, Bandit, Semgrep, and redacted Gitleaks scans. See [scan results](../FYP_EVIDENCE/SCAN_RESULTS.md).
+- **Test evidence / actual result:** Online npm findings fell from 52 (3 critical) to 26 (0 critical). `pip-audit` found no known vulnerability in the updated pinned development requirements. Semgrep found zero issues across 153 scanned source and script files; Bandit warned on three server-owned SQL fragments that were reviewed. Gitleaks found an ignored local secret and a historical retired Firebase client identifier, plus public vector/code false positives.
 - **Status:** Partially fixed.
-- **Remaining limitation:** No fresh online dependency/security scan completed, and the scanner tools above are unavailable. No finding-free claim is made.
+- **Remaining limitation:** The `react-scripts` toolchain still accounts for 13 high, 4 moderate, and 9 low npm advisories. Historical cloud-key restrictions require owner verification; no Git history rewrite or independent security audit was performed.
 
 ### QX-SEC-17 — Numbered PostgreSQL migrations and deployment safety
 
@@ -143,10 +143,10 @@ This record covers the current working tree and tests actually run. It is not a 
 ### QX-SEC-18 — Continuous integration
 
 - **Severity / component:** Medium · Repository quality and release automation.
-- **Correction / files:** Added `.github/workflows/ci.yml`. Pull requests, pushes, and manual dispatch run Python 3.14 tests against a PostgreSQL 18 service, then Node 24 SDK/crypto/UI-policy tests, a production frontend build, and a local SDK tarball build. The workflow uploads the tarball and SHA256 manifest as a CI artifact and does not publish it.
-- **Test evidence / actual result:** The equivalent local Python/PostgreSQL, SDK, frontend, build, and package checks pass. The hosted workflow has not yet run in GitHub.
+- **Correction / files:** `.github/workflows/ci.yml` installs pinned Python test dependencies including `httpx`, builds the actual frontend in the Python/PostgreSQL job, runs all backend tests and the genuine two-profile Chromium application scenario, and uploads browser evidence. The Node job checks SDK/frontend tests, builds, verifies the current unpublished tarball checksum and portal copy, and uploads the package.
+- **Test evidence / actual result:** `npm ci`, the 42-test live PostgreSQL suite, two-profile Chromium flow, SDK/frontend checks, production build, portal browser demo, package checksum, and independent install passed locally. Workflow YAML parses; the hosted workflow has not been observed after these changes.
 - **Status:** Partially fixed.
-- **Remaining limitation:** CI does not run the Chromium application E2E, dependency or secret scans, or a type checker. Hosted execution and artifact download remain unverified.
+- **Remaining limitation:** Hosted execution and artifact download remain unverified until authorized pushing. CI does not yet run dependency/secret scans or a type checker.
 
 ### QX-SEC-19 — Reproducible performance measurements
 

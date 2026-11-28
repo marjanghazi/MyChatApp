@@ -86,7 +86,7 @@ try {
     return result.result.value;
   }, 20000, 'developer portal render');
   const downloadResult = await cdp('Runtime.evaluate', {
-    expression: `fetch('/downloads/quantx-pqc-sdk-0.2.0.tgz').then(async response => { const bytes = new Uint8Array(await response.arrayBuffer()); return { status: response.status, bytes: bytes.length, gzip: bytes[0] === 31 && bytes[1] === 139, href: document.querySelector('.dev-actions a[download]')?.getAttribute('href') }; })`,
+    expression: `fetch('/downloads/quantx-pqc-sdk-0.2.1.tgz').then(async response => { const bytes = new Uint8Array(await response.arrayBuffer()); return { status: response.status, bytes: bytes.length, gzip: bytes[0] === 31 && bytes[1] === 139, href: document.querySelector('.dev-actions a[download]')?.getAttribute('href') }; })`,
     awaitPromise: true,
     returnByValue: true,
   });
@@ -94,7 +94,7 @@ try {
   const download = downloadResult.result?.value;
   assert.equal(download?.status, 200, 'the portal must serve the SDK tarball over HTTP');
   assert.ok(download.bytes > 0 && download.gzip, 'the served SDK package must be a gzip tarball');
-  assert.equal(download.href, '/downloads/quantx-pqc-sdk-0.2.0.tgz');
+  assert.equal(download.href, '/downloads/quantx-pqc-sdk-0.2.1.tgz');
   await cdp('Runtime.evaluate', { expression: 'document.querySelector(".dev-section button").click()' });
   const outcome = await waitFor(async () => {
     const evaluation = await cdp('Runtime.evaluate', {
@@ -111,12 +111,12 @@ try {
   assert.match(outcome.result, /Document integrity\s+verified/);
   assert.match(outcome.result, /Modified signature\s+rejected/);
   assert.equal(outcome.apiRequests, 0, 'the local crypto demo must not call a backend');
-  const evidenceDir = path.join(repoRoot, 'docs', 'evidence');
-  await mkdir(evidenceDir, { recursive: true });
+  const screenshotPath = process.env.QUANTX_PORTAL_SCREENSHOT || path.join(tmpdir(), 'quantx-developer-portal-sdk.png');
+  await mkdir(path.dirname(screenshotPath), { recursive: true });
   const screenshot = await cdp('Page.captureScreenshot', { format: 'png', captureBeyondViewport: true });
-  await writeFile(path.join(evidenceDir, 'developer-portal-sdk.png'), Buffer.from(screenshot.data, 'base64'));
+  await writeFile(screenshotPath, Buffer.from(screenshot.data, 'base64'));
   console.log(`PASS: Chromium verified the SDK download (${download.bytes} bytes), sender history, recipient decryption, encrypted attachment integrity, signature tamper rejection, and zero API requests.`);
-  console.log('Screenshot saved: docs/evidence/developer-portal-sdk.png');
+  console.log(`Screenshot saved: ${screenshotPath}`);
 } finally {
   socket?.close();
   if (browser && browser.exitCode === null) {

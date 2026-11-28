@@ -12,8 +12,8 @@ import numpy as np
 
 
 ROOT = Path(__file__).resolve().parents[1]
-DATA = ROOT / 'docs' / 'benchmarks' / 'quantx-sdk-benchmark.json'
-OUTPUT = ROOT / 'docs' / 'benchmarks' / 'quantx-sdk-benchmark.png'
+DATA = Path(os.getenv('QUANTX_SDK_BENCHMARK_JSON', str(ROOT / 'docs' / 'benchmarks' / 'quantx-sdk-benchmark.json')))
+OUTPUT = Path(os.getenv('QUANTX_SDK_BENCHMARK_FIGURE', str(ROOT / 'docs' / 'benchmarks' / 'quantx-sdk-benchmark.png')))
 
 dataset = json.loads(DATA.read_text(encoding='utf-8'))
 measurements = dataset['measurements']
@@ -103,4 +103,4 @@ fig.text(0.01, 0.01,
          fontsize=7.5, color='#444444')
 fig.tight_layout(rect=(0, 0.045, 1, 0.94))
 fig.savefig(OUTPUT, dpi=220, bbox_inches='tight')
-print(OUTPUT.relative_to(ROOT))
+print(OUTPUT)

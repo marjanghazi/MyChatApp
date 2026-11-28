@@ -3,12 +3,14 @@
 
 from pathlib import Path
 import json
+import os
 
+os.environ.setdefault('MPLCONFIGDIR', '/tmp/quantx-matplotlib-cache')
 import matplotlib.pyplot as plt
 
 ROOT = Path(__file__).resolve().parents[1]
-DATA = ROOT / 'benchmarks' / 'quantx-live-browser-benchmark.json'
-OUTPUT = ROOT / 'benchmarks' / 'quantx-live-browser-latency.png'
+DATA = Path(os.getenv('QUANTX_BROWSER_BENCHMARK_JSON', str(ROOT / 'docs' / 'benchmarks' / 'quantx-live-browser-benchmark.json')))
+OUTPUT = Path(os.getenv('QUANTX_BROWSER_BENCHMARK_FIGURE', str(ROOT / 'docs' / 'benchmarks' / 'quantx-live-browser-latency.png')))
 
 data = json.loads(DATA.read_text())
 series = [

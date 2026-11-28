@@ -1,45 +1,50 @@
 # Testing and verification
 
-## Reproducible commands
+## Reproducible checks
+
+From a fresh checkout, install Node dependencies with `npm ci`, create a Python 3.11+ virtual environment, and run `python -m pip install -r py_backend/requirements-dev.txt`. Configure only a disposable PostgreSQL test database for live tests.
 
 ```sh
-./.venv/bin/python -m unittest discover -s py_backend/tests -v
-./.venv/bin/python -m compileall -q py_backend/app py_backend/tests
+python -m compileall -q py_backend/app py_backend/tests
+python -m unittest discover -s py_backend/tests -v
 npm run test:sdk
 npm run test:crypto --workspace frontend
 npm run test:ui-security --workspace frontend
 npm run build --workspace frontend
 npm run test:browser-sdk
-/usr/bin/python3 scripts/phase2_live_test_runner.py
+python3 scripts/phase2_live_test_runner.py
 npm run pack:sdk
-npm run benchmark --workspace @quantx/pqc-sdk
-python3 scripts/plot_sdk_benchmarks.py
+sha256sum -c sdk/artifacts/SHA256SUMS.txt
 ```
 
-`test:browser-sdk` and the live runner launch local listeners, so their browser checks may require permission to bind loopback ports. The live runner creates a new PostgreSQL cluster under `/tmp`, applies migrations 1–4, uses synthetic credentials, starts the app on an ephemeral loopback port, runs the backend suite and two-profile Chromium scenario, and removes only its own temporary cluster. It does not read project `.env` credentials or alter the default PostgreSQL cluster. Required tools are PostgreSQL 18 binaries at `/usr/lib/postgresql/18/bin`, the project `.venv`, system Chromium/chromedriver, Selenium, and system Python PostgreSQL bindings.
+The live runner needs local PostgreSQL 18 binaries, system Chromium/ChromeDriver, Selenium, and Python PostgreSQL bindings. It creates and removes its own temporary PostgreSQL cluster and browser profiles, runs migrations 1–4, and uses synthetic accounts. It does not read the repository `.env` or touch the configured/default database. The latest run wrote browser outputs to temporary paths so the frozen 0.2.0 evidence remains intact. In hosted CI, the Python job builds the frontend, runs the 42-test suite against the PostgreSQL service, and then executes the same two-profile browser scenario. That hosted workflow has not yet been observed passing after these changes.
 
-For direct live-test execution, set `QUANTX_TEST_DATABASE_URL` to a disposable database whose name includes `test`. The live tests refuse other database names and create only synthetic, uniquely named records; they do not truncate tables. The browser scenario expects the built frontend and FastAPI at `QUANTX_BASE_URL` and uses two distinct Chromium profiles.
+To verify the benchmark programs without replacing recorded measurements:
 
-## Verified results for this worktree
+```sh
+QUANTX_BENCHMARK_DIR=/tmp/quantx-benchmark npm run benchmark --workspace @quantx/pqc-sdk
+QUANTX_SDK_BENCHMARK_FIGURE=/tmp/quantx-sdk-figure.png python3 scripts/plot_sdk_benchmarks.py
+QUANTX_BROWSER_BENCHMARK_FIGURE=/tmp/quantx-browser-figure.png python3 scripts/plot_live_browser_benchmark.py
+```
 
-- **Backend and PostgreSQL:** 39 tests passed in the final isolated run. Coverage includes route authorization, expired tokens, admin minimization, migrations 1–4 and idempotence, legacy media ownership, group membership, and a 12-thread shared-rate-limit test. At a configured limit of five, five concurrent requests succeeded and seven returned HTTP 429.
-- **Real application flow:** Two separate Chromium profiles registered synthetic users, registered signed public bundles, exchanged signed Unicode direct messages, and verified that PostgreSQL stored ciphertext rather than the message text. Replay returned 409. A modified signature was rejected. The direct-thread badge now says new messages are E2EE and notes that older messages may predate encryption; the UI policy test checks that group/channel warnings remain explicit.
-- **Attachment and CSP:** Sender uploaded a generated valid 2,056-byte PDF as ciphertext. The recipient retrieved it through the authenticated route, decrypted it locally to a blob URL, downloaded it under the app CSP, and the browser verified byte-for-byte equality. CSP remains `script-src 'self'`, `object-src 'none'`, `frame-ancestors 'none'`; only local `blob:` fetch/media use is allowed for decrypted attachments.
-- **Session and vault:** Browser tests confirmed the bearer session is stored in `sessionStorage`, absent from `localStorage`, and cleared at logout. Reload locks the vault; incorrect password is rejected; correct unlock restores history; IndexedDB identity records are authenticated ciphertext. SDK tests cover legacy migration, account isolation, backup/import, conflict refusal, and tampering.
-- **SDK 0.2.0:** All SDK tests passed, including exact selected NIST ACVP ML-KEM-768 and ML-DSA-65 outputs, RFC 5869 HKDF-SHA256, and NIST CAVP AES-256-GCM vectors. A fresh independent Node project installed the final tarball from local offline dependency tarballs; all three packaged examples and the package test script ran successfully.
-- **Portal and download:** Headless Chromium ran the real two-identity `/developers` demo, verified message history/decryption, document integrity, signature-tamper rejection, zero API calls, and HTTP 200 for the 55,151-byte SDK tarball at `/downloads/quantx-pqc-sdk-0.2.0.tgz`.
-- **Build:** The optimized React production build completed. The current JavaScript bundle is 1,136,890 bytes minified and 270,310 bytes gzipped. The SDK tarball is 55,151 bytes (53.9 KiB).
-- **Dependency advisory check:** `npm audit --offline --json` reported zero known advisories across 1,310 dependency entries using cached metadata. A fresh `npm audit --json` attempt failed because DNS could not resolve `registry.npmjs.org` (`EAI_AGAIN`). Python/security scanner tools (`pip-audit`, Bandit, Semgrep, Gitleaks, Trivy, and OSV-Scanner) are unavailable, so no fresh scan or finding-free claim is made.
+## Current local results — 2026-11-28
+
+- **Fresh install and build:** `npm ci` completed from the lockfile. Python runtime/development requirements installed; `compileall` and the production React build passed.
+- **Backend/PostgreSQL:** **42 tests passed** against an isolated live PostgreSQL 18 cluster, including authentication, ownership, membership, private media, migrations, shared rate-limit concurrency, and the new admin API limit. An ordinary unit run without `QUANTX_TEST_DATABASE_URL` runs 36 tests and skips the live class.
+- **Two-profile application browser flow:** passed with two synthetic accounts, signed Unicode messaging, PostgreSQL ciphertext-at-rest, 2,056-byte PDF decryption and exact-byte recovery, vault lock/wrong-password/unlock, history recovery, replay rejection, modified-signature rejection, and no external plaintext requests.
+- **SDK and frontend:** SDK round trip, attachment, vault, selected NIST/RFC vectors, frontend crypto tests, and E2EE label policy passed. The `/developers` Chromium test passed its local demo and downloaded the 0.2.1 tarball. The final package is **55,304 bytes** and byte-matches the portal copy. The final artifact was installed into an independent Node project; all three packaged examples and both README snippets passed.
+- **Release:** `sha256sum -c` passed for 0.2.1; its portal-served copy is byte-identical. The 0.2.0 package is retained for historical experiment reproduction.
+- **Security scans:** Fresh online npm audit improved from 52 advisories (3 critical) to **26 (0 critical, 13 high, 4 moderate, 9 low)** after safe lockfile fixes. Fresh `pip-audit` of development requirements reported **no known vulnerabilities** after upgrading FastAPI, python-multipart and python-dotenv and moving from python-jose to PyJWT. Bandit found three SQL-construction warnings involving server-selected query fragments; [scan results](../FYP_EVIDENCE/SCAN_RESULTS.md) explain the review. Semgrep and Gitleaks results are recorded there.
 
 ### Evidence files
 
-- Two-user direct messaging and encrypted PDF: [sender](evidence/two-user-browser-a.png), [recipient](evidence/two-user-browser-b.png)
-- Locked vault and backup settings: [locked vault](evidence/private-key-vault-locked.png), [vault settings](evidence/private-key-vault-settings.png)
-- Portal and real browser SDK demo: [developer portal](evidence/developer-portal-sdk.png)
+- Two-user direct messaging and encrypted PDF: [sender](../FYP_EVIDENCE/screenshots/two-user-browser-a.png), [recipient](../FYP_EVIDENCE/screenshots/two-user-browser-b.png)
+- Locked vault and backup settings: [locked vault](../FYP_EVIDENCE/screenshots/private-key-vault-locked.png), [vault settings](../FYP_EVIDENCE/screenshots/private-key-vault-settings.png)
+- Portal and real browser SDK demo: [developer portal](../FYP_EVIDENCE/screenshots/developer-portal-sdk-0.2.1.png)
 - Node benchmark raw data: [JSON](benchmarks/quantx-sdk-benchmark.json), [CSV](benchmarks/quantx-sdk-benchmark.csv)
 - Live browser benchmark raw data: [JSON](benchmarks/quantx-live-browser-benchmark.json), [CSV](benchmarks/quantx-live-browser-benchmark.csv)
 - Scientific overview graph: [benchmark figure](benchmarks/quantx-sdk-benchmark.png)
-- Clean independent npm installation and example/test output: [execution transcript](evidence/independent-sdk-execution.txt)
+- Clean independent npm installation and example/test output: [execution transcript](../FYP_EVIDENCE/sdk/independent-install-execution.txt)
 - Standards vector provenance: [selected vectors and sources](CRYPTOGRAPHIC_TEST_VECTORS.md)
 
 ## Performance snapshot
@@ -66,4 +71,4 @@ The real-browser measurements span a local PostgreSQL/API, polling, verification
 
 ## Remaining limitations
 
-Group/channel posts and call media are not end-to-end encrypted; the UI now states this. Pre-v2 direct-message history may remain plaintext in the database and is not retroactively encrypted or deleted; the direct-thread badge scopes its claim to new messages and warns about older history. There is no key rotation/revocation registry, historical-key retention system, session revocation/refresh, ratchet/forward secrecy, or post-compromise recovery. Same-origin JavaScript can access browser session tokens and unlocked keys. Shared rate limiting was tested with concurrent threads and PostgreSQL, not a deployed multi-process cluster; read-only admin APIs have no dedicated limiter. A GitHub Actions workflow is configured for backend/PostgreSQL, SDK, frontend policy, build, and package artifact checks, but has not yet been observed running on GitHub; it omits the full Chromium application E2E and security scans. No production HTTPS proxy, container stack, independent security audit, or fresh online dependency/secret scan was completed. Selected NIST vectors are not formal validation or certification.
+The CI browser job and downloadable artifact have not yet been observed in a hosted run; publishing or pushing requires authorization. The remaining npm advisories belong to the `react-scripts` toolchain and need a separate build-tool migration or carefully tested overrides. The composed cryptographic protocol lacks independent audit. Groups/channels and calls remain outside direct-message E2EE; old direct history may remain plaintext. Session revocation, key rotation/history retention, forward secrecy, deployed multi-worker tests, and production proxy validation remain open. Historical 0.2.0 benchmark samples are single-host research measurements, not production service-level evidence. Selected standards vectors are not certification.

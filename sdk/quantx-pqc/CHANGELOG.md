@@ -1,5 +1,12 @@
 # QuantX PQC SDK changelog
 
+## 0.2.1 — documentation and packaging release
+
+- Replaced the quick start with an executable independent Node.js example and clarified transport, trust, errors, and release verification.
+- Added an executable attachment round trip and a temporary benchmark-output option so new runs do not overwrite frozen academic measurements.
+- Removed an unused commented classical provider; the active `pqc` suite and protocol v2 wire format are unchanged.
+- Retained the 0.2.0 archive for reproduction of the recorded benchmark and browser evidence.
+
 ## 0.2.0 — development release
 
 - Added a versioned IndexedDB private identity vault using scrypt and AES-256-GCM.
